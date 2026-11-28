@@ -171,14 +171,15 @@ elif command -v apt-get >/dev/null 2>&1; then
     # Install actionlint
     if ! command -v actionlint >/dev/null 2>&1; then
         echo "Installing actionlint…"
-        ARCH=$(dpkg --print-architecture)
-        LATEST=$(curl -s https://api.github.com/repos/rhysd/actionlint/releases/latest \
-                  | grep '"tag_name":' | cut -d'"' -f4 | sed 's/^v//')
-        TARBALL="actionlint_${LATEST}_linux_${ARCH}.tar.gz"
-        URL="https://github.com/rhysd/actionlint/releases/download/v${LATEST}/${TARBALL}"
-        curl -L "$URL" -o "/tmp/$TARBALL"
-        tar -xzf "/tmp/$TARBALL" -C /tmp actionlint
-        sudo mv /tmp/actionlint /usr/local/bin/
+        ACTIONLINT_VERSION="1.7.12"
+        ACTIONLINT_SHA256="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        tmp=$(mktemp -d)
+        curl -fsSL -o "$tmp/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+        echo "$ACTIONLINT_SHA256  $tmp/actionlint.tar.gz" | sha256sum -c -
+        tar -xzf "$tmp/actionlint.tar.gz" -C "$tmp" actionlint
+        sudo install -m 0755 "$tmp/actionlint" /usr/local/bin/actionlint
+        rm -rf "$tmp"
     else
         echo "actionlint already installed."
     fi
