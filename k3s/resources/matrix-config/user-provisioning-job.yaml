@@ -1,0 +1,177 @@
+---
+# Matrix user provisioning - creates users if they don't exist
+# Users are listed in MANAGED_USERS_JSON below; their passwords come from
+# users-externalsecret.yaml (one key per username)
+# Runs as ArgoCD PostSync hook
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: matrix-user-provisioning
+  namespace: matrix
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: provision-users
+          image: python:3.11-slim
+          command: ['/bin/bash', '-c']
+          args:
+            - |
+              set -e
+              pip install requests > /dev/null 2>&1
+              python3 << 'EOF'
+              import json
+              import hashlib
+              import hmac
+              import os
+
+              import requests
+
+              SYNAPSE_URL = "http://matrix-synapse.matrix.svc.cluster.local:8008"
+              MATRIX_SERVER_NAME = os.environ["MATRIX_SERVER_NAME"]
+              MANAGED_USERS = json.loads(os.environ["MANAGED_USERS_JSON"])
+              REGISTRATION_SECRET = os.environ["REGISTRATION_SECRET"]
+
+              def user_id_for(username):
+                  return f"@{username}:{MATRIX_SERVER_NAME}"
+
+              def get_nonce():
+                  response = requests.get(f"{SYNAPSE_URL}/_synapse/admin/v1/register")
+                  response.raise_for_status()
+                  return response.json()["nonce"]
+
+              def calculate_mac(nonce, username, password, admin, secret):
+                  mac = hmac.new(key=secret.encode("utf-8"), digestmod=hashlib.sha1)
+                  mac.update(nonce.encode("utf-8"))
+                  mac.update(b"\x00")
+                  mac.update(username.encode("utf-8"))
+                  mac.update(b"\x00")
+                  mac.update(password.encode("utf-8"))
+                  mac.update(b"\x00")
+                  mac.update(b"admin" if admin else b"notadmin")
+                  return mac.hexdigest()
+
+              def register_user(username, password, admin=False):
+                  nonce = get_nonce()
+                  mac = calculate_mac(nonce, username, password, admin, REGISTRATION_SECRET)
+
+                  data = {
+                      "nonce": nonce,
+                      "username": username,
+                      "password": password,
+                      "admin": admin,
+                      "mac": mac,
+                  }
+
+                  response = requests.post(
+                      f"{SYNAPSE_URL}/_synapse/admin/v1/register",
+                      json=data,
+                      headers={"Content-Type": "application/json"},
+                  )
+                  result = response.json()
+
+                  if response.status_code == 400 and (
+                      "already" in result.get("error", "").lower()
+                      or result.get("errcode") == "M_USER_IN_USE"
+                  ):
+                      login_check = requests.post(
+                          f"{SYNAPSE_URL}/_matrix/client/v3/login",
+                          json={
+                              "type": "m.login.password",
+                              "identifier": {"type": "m.id.user", "user": username},
+                              "password": password,
+                          },
+                      )
+
+                      if login_check.status_code == 200:
+                          return {"user_id": user_id_for(username), "errcode": "M_USER_IN_USE"}
+
+                      admin_nonce = get_nonce()
+                      admin_user = "provisioner"
+                      admin_pass = REGISTRATION_SECRET
+                      admin_mac = calculate_mac(admin_nonce, admin_user, admin_pass, True, REGISTRATION_SECRET)
+
+                      admin_data = {
+                          "nonce": admin_nonce,
+                          "username": admin_user,
+                          "password": admin_pass,
+                          "admin": True,
+                          "mac": admin_mac,
+                      }
+
+                      requests.post(f"{SYNAPSE_URL}/_synapse/admin/v1/register", json=admin_data)
+
+                      login_resp = requests.post(
+                          f"{SYNAPSE_URL}/_matrix/client/v3/login",
+                          json={
+                              "type": "m.login.password",
+                              "identifier": {"type": "m.id.user", "user": admin_user},
+                              "password": admin_pass,
+                          },
+                      )
+
+                      if login_resp.status_code == 200:
+                          access_token = login_resp.json()["access_token"]
+                          reset_resp = requests.put(
+                              f"{SYNAPSE_URL}/_synapse/admin/v2/users/{user_id_for(username)}",
+                              json={"password": password, "logout_devices": False},
+                              headers={"Authorization": f"Bearer {access_token}"},
+                          )
+
+                          if reset_resp.status_code in [200, 201]:
+                              return {"user_id": user_id_for(username), "password_reset": True}
+
+                  return result
+
+              def provision_users(users, heading):
+                  if not users:
+                      return
+
+                  print(f"=== {heading} ===")
+                  for managed_user in users:
+                      username = managed_user["username"]
+                      is_admin = managed_user.get("admin", False)
+                      password = os.environ.get(username)
+
+                      if not password:
+                          print(f"⚠️  No password for {username}, skipping")
+                          continue
+
+                      result = register_user(username, password, admin=is_admin)
+                      role = "admin" if is_admin else "user"
+
+                      if "user_id" in result and result.get("password_reset"):
+                          print(f"✓ Reset password for {role}: {result['user_id']}")
+                      elif "user_id" in result:
+                          print(f"✓ Created {role}: {result['user_id']}")
+                      elif result.get("errcode") == "M_USER_IN_USE":
+                          print(f"✓ {role.capitalize()} {user_id_for(username)} already exists")
+                      else:
+                          print(f"✗ Failed to create {username}: {result}")
+
+              admin_users = [user for user in MANAGED_USERS if user.get("admin", False)]
+              standard_users = [user for user in MANAGED_USERS if not user.get("admin", False)]
+
+              provision_users(admin_users, "Creating admin users")
+              print()
+              provision_users(standard_users, "Creating standard users")
+              print("\n✓ Matrix user provisioning complete")
+              EOF
+          envFrom:
+            - secretRef:
+                name: matrix-user-passwords
+          env:
+            - name: REGISTRATION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: matrix-synapse
+                  key: registration_shared_secret
+            - name: MATRIX_SERVER_NAME
+              value: 'matrix.home.example.com'
+            - name: MANAGED_USERS_JSON
+              value: '[{"username":"you","admin":true},{"username":"alerts-bot","admin":false}]'

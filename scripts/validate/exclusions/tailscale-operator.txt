@@ -1,0 +1,4 @@
+# Tailscale operator specific exclusions
+# OPERATOR_SECRET and CLIENT_SECRET_FILE hold a Secret's name and a mounted
+# file's path, not secret values
+env-var-secret

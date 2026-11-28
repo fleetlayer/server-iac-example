@@ -1,0 +1,39 @@
+---
+# Common setup for Debian/Ubuntu guests: SSH, timezone, a basic toolchain
+
+- name: Ensure SSH server is installed
+  ansible.builtin.apt:
+    name: openssh-server
+    state: present
+    update_cache: true
+
+- name: Ensure SSH service is enabled and started
+  ansible.builtin.systemd:
+    name: ssh
+    enabled: true
+    state: started
+
+- name: Set timezone
+  community.general.timezone:
+    name: '{{ site.timezone }}'
+
+- name: Install common packages
+  ansible.builtin.apt:
+    name:
+      - curl
+      - wget
+      - vim
+      - htop
+      - jq
+      - ripgrep
+    state: present
+
+# yq (mikefarah) isn't packaged in Debian apt: install the pinned Go binary.
+# Several scripts read config/*.yaml with it.
+- name: Install yq (mikefarah) binary
+  ansible.builtin.get_url:
+    url: >-
+      https://github.com/mikefarah/yq/releases/download/{{ common_yq_version }}/yq_linux_{{ common_yq_arch }}
+    dest: /usr/local/bin/yq
+    mode: '0755'
+    force: false

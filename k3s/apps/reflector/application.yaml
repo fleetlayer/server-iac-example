@@ -1,0 +1,7 @@
+---
+name: reflector
+repoURL: https://emberstack.github.io/helm-charts
+chart: reflector
+version: '7.1.288'
+namespace: reflector
+values: values.yaml

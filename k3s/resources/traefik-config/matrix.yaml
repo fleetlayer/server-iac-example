@@ -1,0 +1,36 @@
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: matrix-synapse
+  namespace: traefik
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`matrix.home.example.com`)
+      kind: Rule
+      services:
+        - name: matrix-synapse
+          namespace: matrix
+          port: 8008
+  tls:
+    secretName: home-example-com-tls
+---
+# Federation endpoint (port 8448)
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: matrix-synapse-federation
+  namespace: traefik
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`matrix.home.example.com`) && PathPrefix(`/_matrix/federation`)
+      kind: Rule
+      services:
+        - name: matrix-synapse
+          namespace: matrix
+          port: 8008
+  tls:
+    secretName: home-example-com-tls

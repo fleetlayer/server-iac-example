@@ -1,0 +1,176 @@
+---
+# Fleetlayer's control plane (github.com/fleetlayer/fleetlayer, deploy/README.md):
+# one replica on a SQLite volume, the node links and read API on 7600 (private,
+# k3s/resources/fleetlayer-config/ingress-route.yaml) and webhooks on 7601
+# (public through Cloudflare, ^/hooks/ only). Runbook: docs/services/fleetlayer.md.
+# The binary comes from Fleetlayer's GitHub release, checked against the
+# release's SHA256SUMS by an init container, and runs on distroless (glibc), so
+# there's no image to build or registry to run. To upgrade, change the version
+# and the checksum together (both from the release page). To use an image you
+# built from Fleetlayer's deploy/Dockerfile instead, drop the init container and
+# the `bin` volume and set the main container's image.
+
+defaultPodOptions:
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+
+controllers:
+  main:
+    nameOverride: fleetlayer
+    # A new admin token or audit key restarts it; the policy ConfigMap doesn't
+    # (FLEETLAYER_CONTROL_POLICY_FILE: the server rereads it every 10 seconds)
+    annotations:
+      secret.reloader.stakater.com/reload: fleetlayer-admin-token
+    # One writer on a RWO SQLite volume: the old pod stops before the new one
+    strategy: Recreate
+    initContainers:
+      fetch:
+        image:
+          repository: curlimages/curl
+          tag: '8.22.0'
+        env:
+          VERSION: v0.3.12
+          # SHA256SUMS line for fleetlayer-<version>-x86_64-unknown-linux-gnu.tar.gz
+          SHA256: db488754181a3d0c8b67ca4b0c49043c528a485c293f7bb8d8240116f124c8d9
+        command: [/bin/sh, -c]
+        args:
+          - |
+            set -eu
+            name="fleetlayer-$VERSION-x86_64-unknown-linux-gnu"
+            cd /work
+            curl -fsSL --retry 3 -o fl.tar.gz "https://github.com/fleetlayer/fleetlayer/releases/download/$VERSION/$name.tar.gz"
+            echo "$SHA256  fl.tar.gz" | sha256sum -c -
+            tar -xzf fl.tar.gz "$name/fleetlayer-control"
+            mv "$name/fleetlayer-control" /opt/fleetlayer/fleetlayer-control
+            rm -rf fl.tar.gz "$name"
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+    containers:
+      main:
+        image:
+          repository: gcr.io/distroless/cc-debian12
+          tag: nonroot
+        command: [/opt/fleetlayer/fleetlayer-control]
+        args: [serve]
+        env:
+          TZ: Etc/UTC
+          FLEETLAYER_CONTROL_DB: /data/control.db
+          FLEETLAYER_CONTROL_LISTEN: 0.0.0.0:7600
+          FLEETLAYER_CONTROL_HOOKS_LISTEN: 0.0.0.0:7601
+          FLEETLAYER_CONTROL_ADMIN_TOKEN_FILE: /secrets/admin-token
+          # The access policy from git (the fleetlayer-acl ConfigMap): applied at
+          # start and again within 10 seconds of a change, no restart. A file
+          # that isn't a valid policy keeps the stored one and shows in /healthz
+          FLEETLAYER_CONTROL_POLICY_FILE: /acl/policy.yaml
+          # Every access decision is written to a tamper-evident log before it
+          # takes effect (an unwritable log refuses everything); the
+          # fleetlayer-audit-verify CronJob checks the chain hourly
+          FLEETLAYER_CONTROL_AUDIT_KEY_FILE: /secrets/audit-key
+        ports:
+          - name: http
+            containerPort: 7600
+          - name: hooks
+            containerPort: 7601
+        probes:
+          startup:
+            enabled: true
+            custom: true
+            spec:
+              httpGet:
+                path: /healthz
+                port: 7600
+              periodSeconds: 5
+              failureThreshold: 60
+          liveness:
+            enabled: true
+            custom: true
+            spec:
+              httpGet:
+                path: /healthz
+                port: 7600
+              periodSeconds: 30
+              failureThreshold: 3
+          readiness:
+            enabled: true
+            custom: true
+            spec:
+              httpGet:
+                path: /healthz
+                port: 7600
+              periodSeconds: 5
+              failureThreshold: 3
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        resources:
+          requests:
+            cpu: 20m
+            memory: 32Mi
+          limits:
+            memory: 256Mi
+
+service:
+  main:
+    controller: main
+    ports:
+      http:
+        port: 7600
+        targetPort: 7600
+  # fleetlayer-hooks: cloudflared's only upstream
+  hooks:
+    controller: main
+    ports:
+      http:
+        port: 7601
+        targetPort: 7601
+
+persistence:
+  data:
+    enabled: true
+    type: persistentVolumeClaim
+    # k3s/resources/fleetlayer-config/pvc.yaml: shared with the backup CronJob
+    existingClaim: fleetlayer-data
+    globalMounts:
+      - path: /data
+  admin-token:
+    enabled: true
+    type: secret
+    name: fleetlayer-admin-token
+    globalMounts:
+      - path: /secrets
+        readOnly: true
+  acl:
+    enabled: true
+    type: configMap
+    name: fleetlayer-acl
+    globalMounts:
+      - path: /acl
+        readOnly: true
+  tmp:
+    enabled: true
+    type: emptyDir
+    globalMounts:
+      - path: /tmp
+  # The release binary, fetched by the init container
+  bin:
+    enabled: true
+    type: emptyDir
+    globalMounts:
+      - path: /opt/fleetlayer
+  work:
+    enabled: true
+    type: emptyDir
+    advancedMounts:
+      main:
+        fetch:
+          - path: /work

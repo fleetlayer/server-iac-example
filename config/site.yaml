@@ -1,0 +1,60 @@
+# Site-specific values: the one place to change when you adopt this repo.
+# Read by Terraform (yamldecode), Ansible (group_vars/all.yml exposes it as
+# `site`) and the scripts. Kubernetes manifests can't read it, so the same
+# values also appear literally under k3s/: see VARIABLES.md for where, and
+# scripts/rename-site.sh to replace them in one go.
+
+owner:
+  # Your login on the hosts (the agents VM's interactive user)
+  unix_user: you
+  email: you@example.com
+
+timezone: Etc/UTC
+
+# Public apex domain, a Cloudflare zone (terraform/cloudflare)
+domain: example.com
+# Internal domain: *.home_domain resolves to Traefik on the LAN and tailnet,
+# with a Let's Encrypt wildcard certificate via Cloudflare DNS-01
+home_domain: home.example.com
+
+# Your tailnet's MagicDNS suffix
+tailnet: example-tailnet.ts.net
+
+# The git repository Argo CD syncs from (this repo, on your git server)
+git:
+  repo_url: git@git.example.com:example-org/server-iac-example.git
+
+proxmox:
+  node_name: pve
+  datastore: local-zfs
+
+onepassword:
+  # Vault for infrastructure secrets (Terraform, Ansible, External Secrets)
+  vault: infrastructure
+  # Vault the agents VM's service account can read (keep agents away from the
+  # infrastructure vault)
+  agents_vault: agents
+
+matrix:
+  server_name: matrix.home.example.com
+  alerts_room: infrastructure-alerts
+  alerts_bot: alerts-bot
+
+# Terraform state: a Backblaze B2 bucket you create by hand (private, file
+# versioning on), reached through B2's S3 API. Backend blocks can't read
+# variables, so this is repeated in terraform/*/backend.tf.
+terraform_state:
+  endpoint: https://s3.us-west-004.backblazeb2.com
+  region: us-west-004
+  bucket: example-terraform-state
+
+cloudflare:
+  account_id: REPLACE_ME
+  zone_id: REPLACE_ME
+
+backblaze:
+  # B2 bucket names are global: pick your own
+  bucket_name: example-homelab-backups
+
+# Gatus status page, which receives the heartbeats of scheduled jobs
+gatus_url: https://status.home.example.com

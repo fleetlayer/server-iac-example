@@ -1,0 +1,20 @@
+---
+crds:
+  enabled: true
+global:
+  logLevel: 2
+serviceAccount:
+  name: cert-manager
+securityContext:
+  fsGroup: 1001
+# Use public recursive nameservers for DNS-01 propagation checks
+# Prevents cert-manager from trying to use internal MetalLB IPs as DNS servers
+extraArgs:
+  - --dns01-recursive-nameservers-only
+  - --dns01-recursive-nameservers=1.1.1.1:53,8.8.8.8:53
+prometheus:
+  enabled: true
+  servicemonitor:
+    enabled: true
+    namespace: monitoring
+    interval: 60s

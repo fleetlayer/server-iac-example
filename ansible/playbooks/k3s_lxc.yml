@@ -1,0 +1,501 @@
+---
+- name: Install and Configure K3s in LXC Container
+  hosts: k3s_cluster
+  become: true
+  vars:
+    k3s_version: 'v1.36.5+k3s1'
+    # Argo CD Helm chart and the matching app version (for the CLI). Upgrade
+    # one minor at a time and read the upstream upgrade notes for each:
+    #   ./scripts/ansible/k3s_lxc.sh --tags argocd -e argocd_chart_version=<chart> -e argocd_version=<app>
+    # `helm search repo argo/argo-cd --versions` maps chart to app versions.
+    argocd_chart_version: '10.10.3'
+    argocd_version: 'v3.5.5'
+    # Public SSH host keys of your git server(s), not secrets
+    # (`ssh-keyscan git.example.com`), kept in 1Password for convenience.
+    argocd_ssh_known_hosts: "{{ lookup('pipe', 'op read op://infrastructure/argocd-ssh-known-hosts/known_hosts') }}"
+    argocd_helm_values:
+      global:
+        # The chart renders argocd-cm `url` from this. It must match
+        # k3s/resources/argocd-config/argocd-cm.yaml, or every chart upgrade
+        # resets the URL to https://argocd.example.com.
+        domain: 'argocd.{{ site.home_domain }}'
+        # Chart 10 creates NetworkPolicies by default, and K3s enforces them.
+        # Nothing here was written against them, so keep them off.
+        networkPolicy:
+          create: false
+      server:
+        service:
+          type: NodePort
+          nodePortHttp: 30080
+          nodePortHttps: 30443
+      configs:
+        params:
+          server.insecure: true
+          # Every push webhook refreshes every app, and each ls-remote is an
+          # SSH session on the git server. Unlimited, a small git server can
+          # run out of memory after every push.
+          reposerver.git.lsremote.parallelism.limit: 4
+          reposerver.parallelism.limit: 10
+        ssh:
+          # Argo CD 3.5 checks git SSH host keys only against this ConfigMap,
+          # so your git server's key must be in it. Appended to the chart's defaults.
+          extraHosts: '{{ argocd_ssh_known_hosts }}'
+        cm:
+          accounts.admin: apiKey,login
+          # Also set in k3s/resources/argocd-config/argocd-cm.yaml (see the
+          # reason there). The controller reads it into an env var at start,
+          # so the chart's default (120s) must not win during an upgrade.
+          timeout.reconciliation: 1800s
+          # Owned by k3s/resources/argocd-config/argocd-cm.yaml (it keeps core
+          # Endpoints, which the chart's default list excludes). Rendering the
+          # chart's list here overwrote it on every chart upgrade.
+          resource.exclusions: null
+      # The repo-server defaults to BestEffort (no requests). When its manifest
+      # cache is cold (e.g. after a restart) it regenerates manifests for every
+      # app at once; without guaranteed CPU it starves, fails its liveness
+      # probe, and crash-loops.
+      repoServer:
+        # Replace the pod instead of surging a second one: this single node has
+        # little unrequested CPU, so a surge pod (1 CPU request) can sit Pending
+        # and stall the rollout. The repo-server is stateless.
+        deploymentStrategy:
+          type: RollingUpdate
+          rollingUpdate:
+            maxSurge: 0
+            maxUnavailable: 1
+        resources:
+          requests:
+            cpu: '1'
+            memory: 1Gi
+          limits:
+            cpu: '6'
+            memory: 4Gi
+    k3s_datastore_endpoint: ''
+    k3s_token: '{{ k3s_cluster_token | default(ansible_machine_id) }}'
+
+  tasks:
+    # Internal names resolve to Traefik's LoadBalancer IP from inside the node too
+    - name: Add /etc/hosts entry for the internal domain
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '^{{ networks.main.hosts.traefik_lb | regex_escape }} .*{{ site.home_domain | regex_escape }}'
+        line: >-
+          {{ networks.main.hosts.traefik_lb }} grafana.{{ site.home_domain }} loki.{{ site.home_domain }}
+          argocd.{{ site.home_domain }} status.{{ site.home_domain }} {{ site.home_domain }}
+        state: present
+
+    # The LXC template ships Postfix. Nothing on the K3s node sends mail, and
+    # its networkd-dispatcher hook reloads it on every pod veth change.
+    - name: Remove Postfix
+      ansible.builtin.apt:
+        name: postfix
+        state: absent
+        purge: true
+      tags: [mta]
+
+    - name: Manage password salts
+      ansible.builtin.include_tasks: ../tasks/manage_password_salts.yml
+      vars:
+        required_salt_names:
+          - argocd_salt
+
+    - name: Install K3s base components
+      ansible.builtin.include_tasks: ../tasks/install_k3s_base.yml
+      tags: [k3s_install, storage_classes]
+      vars:
+        zfs_storage_classes:
+          - name: openebs-zfs-rpool
+            poolname: rpool/k3s/storage
+            annotations:
+              storageclass.kubernetes.io/is-default-class: 'true'
+          - name: openebs-zfs-tank
+            poolname: tank/k3s/storage
+
+    - name: Install ArgoCD CLI
+      ansible.builtin.get_url:
+        url: https://github.com/argoproj/argo-cd/releases/download/{{ argocd_version }}/argocd-linux-amd64
+        checksum: sha256:https://github.com/argoproj/argo-cd/releases/download/{{ argocd_version }}/cli_checksums.txt
+        dest: /usr/local/bin/argocd
+        mode: '0755'
+        owner: root
+        group: root
+      tags: [argocd]
+
+    - name: Set KUBECONFIG environment variable
+      environment:
+        KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+      block:
+        - name: Check if Argo CD Helm repository exists
+          ansible.builtin.shell: |
+            set -o pipefail
+            helm repo list | grep -q '^argo\s'
+          register: argo_repo_exists
+          failed_when: false
+          changed_when: false
+          tags: [argocd]
+
+        - name: Add Argo CD Helm repository
+          ansible.builtin.command: helm repo add argo https://argoproj.github.io/argo-helm
+          when: argo_repo_exists.rc != 0
+          changed_when: false
+          tags: [argocd]
+
+        - name: Update Helm repositories
+          ansible.builtin.command: helm repo update
+          changed_when: false
+          tags: [argocd]
+
+        - name: Create argocd namespace
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: Namespace
+              metadata:
+                name: argocd
+            kubeconfig: /etc/rancher/k3s/k3s.yaml
+          tags: [argocd]
+
+        - name: Write Argo CD Helm values
+          ansible.builtin.copy:
+            dest: /etc/rancher/argocd-values.yaml
+            content: '{{ argocd_helm_values | to_nice_yaml(indent=2) }}'
+            mode: '0600'
+            owner: root
+            group: root
+          register: argocd_values_file
+          tags: [argocd]
+
+        - name: Read the deployed Argo CD chart version
+          ansible.builtin.command: helm list -n argocd --filter '^argocd$' -o json
+          register: argocd_release
+          changed_when: false
+          tags: [argocd]
+
+        - name: Install or upgrade Argo CD
+          ansible.builtin.command: >-
+            helm upgrade --install argocd argo/argo-cd
+            --namespace argocd
+            --version {{ argocd_chart_version }}
+            --values /etc/rancher/argocd-values.yaml
+            --wait --timeout 10m
+          when: >-
+            argocd_values_file is changed
+            or (argocd_release.stdout | from_json | map(attribute='chart') | list)
+               != ['argo-cd-' ~ argocd_chart_version]
+          changed_when: true
+          tags: [argocd]
+
+        # helm --wait counts a 1-replica Deployment with maxUnavailable 1 as
+        # ready before its new pod is, so check every rollout explicitly.
+        - name: Wait for every Argo CD workload to finish rolling out
+          ansible.builtin.shell: |
+            set -euo pipefail
+            for w in $(kubectl -n argocd get deployments,statefulsets -o name); do
+              kubectl -n argocd rollout status "$w" --timeout=300s
+            done
+          environment:
+            KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+          changed_when: false
+          tags: [argocd]
+
+        - name: Set ArgoCD admin password
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: argocd-secret
+                namespace: argocd
+              data:
+                admin.password: "{{ (argocd_admin_password | password_hash('bcrypt', salt=password_salts.argocd_salt)) | b64encode }}"
+            kubeconfig: /etc/rancher/k3s/k3s.yaml
+          no_log: true
+
+        - name: Configure ArgoCD for Helm and load restrictions
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: argocd-cm
+                namespace: argocd
+              data:
+                kustomize.buildOptions: '--enable-helm --load-restrictor=LoadRestrictionsNone'
+            kubeconfig: /etc/rancher/k3s/k3s.yaml
+
+    - name: Create external-secrets-system namespace
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: external-secrets-system
+        kubeconfig: /etc/rancher/k3s/k3s.yaml
+
+    - name: Create onepassword-connect namespace
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: onepassword-connect
+        kubeconfig: /etc/rancher/k3s/k3s.yaml
+
+    - name: Create SSH key secret for private repo access
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: gitops-repo
+            namespace: argocd
+            labels:
+              argocd.argoproj.io/secret-type: repository
+          type: Opaque
+          stringData:
+            type: git
+            url: git@git.example.com:example-org/server-iac-example.git
+            sshPrivateKey: '{{ argocd_ssh_private_key }}'
+            insecure: 'false'
+        kubeconfig: /etc/rancher/k3s/k3s.yaml
+      no_log: true
+
+    - name: 'Create 1Password service account token secret (item: 1password-service-account) for external-secrets'
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: onepassword-token
+            namespace: external-secrets-system
+          type: Opaque
+          stringData:
+            token: '{{ onepassword_service_account_token }}'
+        kubeconfig: /etc/rancher/k3s/k3s.yaml
+      no_log: true
+
+    - name: Create 1Password Connect Server credentials secret
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: onepassword-connect-credentials
+            namespace: onepassword-connect
+          type: Opaque
+          stringData:
+            1password-credentials.json: '{{ onepassword_connect_credentials | b64encode }}'
+            token: '{{ onepassword_connect_access_token }}'
+        kubeconfig: /etc/rancher/k3s/k3s.yaml
+      no_log: true
+
+    - name: Deploy root ArgoCD application (GitOps bootstrap)
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: argoproj.io/v1alpha1
+          kind: Application
+          metadata:
+            name: root
+            namespace: argocd
+            labels:
+              app.kubernetes.io/instance: root
+            finalizers:
+              - resources-finalizer.argocd.argoproj.io
+          spec:
+            project: default
+            source:
+              repoURL: git@git.example.com:example-org/server-iac-example.git
+              targetRevision: HEAD
+              path: k3s
+            destination:
+              server: https://kubernetes.default.svc
+              namespace: argocd
+            syncPolicy:
+              automated:
+                prune: true
+                selfHeal: true
+              syncOptions:
+                - CreateNamespace=true
+        kubeconfig: /etc/rancher/k3s/k3s.yaml
+
+    - name: Wait for ArgoCD to be ready
+      ansible.builtin.uri:
+        url: 'http://{{ ansible_default_ipv4.address }}:30080/healthz'
+        method: GET
+        status_code: 200
+      register: argocd_ready
+      until: argocd_ready.status == 200
+      retries: 30
+      delay: 10
+
+    - name: Create temporary directory for Argo CD CLI auth
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: argocd-cli-
+      register: argocd_cli_tmpdir
+      changed_when: false
+
+    - name: Login to Argo CD CLI using temporary config
+      ansible.builtin.shell: |
+        argocd login localhost:30080 \
+          --plaintext \
+          --username admin \
+          --password "{{ argocd_admin_password }}" \
+          --config "{{ argocd_cli_tmpdir.path }}/config"
+      environment:
+        KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+      no_log: true
+      changed_when: false
+
+    - name: Generate non-expiring token for Argo CD CLI
+      ansible.builtin.shell: |
+        argocd account generate-token \
+          --account admin \
+          --expires-in 0s \
+          --config "{{ argocd_cli_tmpdir.path }}/config"
+      environment:
+        KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+      register: argocd_token
+      no_log: true
+      changed_when: false
+
+    - name: Create Argo CD CLI config directory
+      ansible.builtin.file:
+        path: /root/.config/argocd
+        state: directory
+        mode: '0700'
+        owner: root
+        group: root
+
+    - name: Persist Argo CD CLI config with non-expiring API token
+      ansible.builtin.copy:
+        dest: /root/.config/argocd/config
+        owner: root
+        group: root
+        mode: '0600'
+        content: |
+          contexts:
+          - name: localhost:30080
+            server: localhost:30080
+            user: localhost:30080
+          - name: {{ ansible_default_ipv4.address }}:30080
+            server: {{ ansible_default_ipv4.address }}:30080
+            user: {{ ansible_default_ipv4.address }}:30080
+          current-context: localhost:30080
+          prompts-enabled: false
+          servers:
+          - grpc-web-root-path: ""
+            plain-text: true
+            server: localhost:30080
+          - grpc-web-root-path: ""
+            plain-text: true
+            server: {{ ansible_default_ipv4.address }}:30080
+          users:
+          - auth-token: {{ argocd_token.stdout }}
+            name: localhost:30080
+          - auth-token: {{ argocd_token.stdout }}
+            name: {{ ansible_default_ipv4.address }}:30080
+      no_log: true
+
+    - name: Remove temporary Argo CD CLI auth directory
+      ansible.builtin.file:
+        path: '{{ argocd_cli_tmpdir.path }}'
+        state: absent
+      changed_when: false
+
+    - name: Enable PermitUserEnvironment in SSH config
+      ansible.builtin.blockinfile:
+        path: /etc/ssh/sshd_config
+        marker: '# {mark} ANSIBLE SSH ENVIRONMENT'
+        block: |
+          PermitUserEnvironment yes
+        backup: true
+      notify: Restart sshd
+
+    - name: Create .ssh directory for root
+      ansible.builtin.file:
+        path: /root/.ssh
+        state: directory
+        mode: '0700'
+        owner: root
+        group: root
+
+    - name: Persist ARGOCD_AUTH_TOKEN for all SSH sessions
+      ansible.builtin.copy:
+        dest: /root/.ssh/environment
+        owner: root
+        group: root
+        mode: '0600'
+        content: |
+          ARGOCD_AUTH_TOKEN={{ argocd_token.stdout }}
+      no_log: true
+
+    - name: Persist ARGOCD_AUTH_TOKEN in /root/.bashrc (for interactive sessions)
+      ansible.builtin.blockinfile:
+        path: /root/.bashrc
+        marker: '# {mark} ANSIBLE_ARGOCD_TOKEN'
+        block: |
+          export ARGOCD_AUTH_TOKEN={{ argocd_token.stdout }}
+      no_log: true
+      changed_when: false
+
+    - name: Manage PostgreSQL password and databases
+      ansible.builtin.include_tasks: ../tasks/manage_postgresql.yml
+      vars:
+        postgresql_databases:
+          - synapse
+
+    # Kubelet only garbage-collects images when the image filesystem passes
+    # its high-water mark, which a large pool may never reach, so unused images
+    # pile up. Anything still needed is pulled again.
+    - name: Install weekly unused-image prune for K3s
+      ansible.builtin.copy:
+        dest: '/etc/systemd/system/{{ item.name }}'
+        mode: '0644'
+        content: '{{ item.content }}'
+      loop:
+        - name: k3s-image-prune.service
+          content: |
+            [Unit]
+            Description=Remove container images no K3s pod uses
+
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/bin/k3s crictl rmi --prune
+        - name: k3s-image-prune.timer
+          content: |
+            [Unit]
+            Description=Weekly K3s unused-image prune
+
+            [Timer]
+            OnCalendar=Sun *-*-* 05:00:00
+            Persistent=true
+
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: '{{ item.name }}'
+      tags: [image_prune]
+
+    - name: Enable weekly unused-image prune for K3s
+      ansible.builtin.systemd:
+        name: k3s-image-prune.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+      tags: [image_prune]
+
+  handlers:
+    - name: Restart sshd
+      ansible.builtin.service:
+        name: ssh
+        state: restarted

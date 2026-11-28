@@ -1,0 +1,10 @@
+---
+# Automatic security updates on every Debian/Ubuntu host except the Proxmox
+# host, whose kernel and PVE packages are upgraded in a planned window.
+# Run with: ./scripts/ansible/security_updates.sh [--limit <host>]
+
+- name: Configure automatic security updates
+  hosts: all:!proxmox_hosts
+  become: true
+  roles:
+    - role: security_updates

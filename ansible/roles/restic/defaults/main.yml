@@ -1,0 +1,65 @@
+---
+# Restic version to install
+restic_version: '0.17.3'
+
+# Installation paths
+restic_install_dir: '/opt/restic'
+restic_config_dir: '/etc/restic'
+restic_service_name: restic-backup
+# Initial upload can skip pruning until the first restore has been verified.
+restic_prune_enabled: true
+
+# Repository prefix under the B2 bucket. Each job gets its own repo beneath this
+# prefix, for example: b2:<bucket>:pve/postgresql
+restic_repository_prefix: '{{ inventory_hostname }}'
+
+# Backup schedule (systemd timer format)
+restic_backup_schedule: '*-*-* 03:00:00'
+
+# Kill a run that takes longer than this. Hourly runs take minutes, but a run
+# can stall mid-upload to B2 for days, and the timer never starts a unit that
+# is still running, so nothing would be backed up until it ended.
+# The next run removes the killed run's stale lock and carries on. A large first
+# upload of a new job may need a longer value.
+restic_run_timeout: 6h
+
+# Whether restic repositories should be initialized during the role run. Set
+# this false when staging a migration or while the remote repository namespace is
+# being rebuilt.
+restic_initialize_repositories: true
+
+# Whether the backup timer should be enabled and started. Set this false to keep
+# the local backup layout deployed but intentionally paused.
+restic_timer_enabled: true
+
+# Retention policy
+restic_keep_daily: 7
+restic_keep_weekly: 4
+restic_keep_monthly: 12
+
+# Backup paths (override per host)
+restic_backup_paths: []
+# Backup name (legacy single-job fallback)
+restic_backup_name: '{{ inventory_hostname }}'
+# Named backup jobs. Each job gets its own restic repository.
+restic_jobs: []
+
+# Exclude patterns
+restic_exclude_patterns:
+  - '*.tmp'
+  - '*.log'
+  - '*.cache'
+  - '__pycache__'
+  - 'node_modules'
+
+# Binary download URL
+restic_binary_url: 'https://github.com/restic/restic/releases/download/v{{ restic_version }}/restic_{{ restic_version }}_linux_{{ restic_arch }}.bz2'
+
+# Cache directory (ensure restic can find cache when run via systemd)
+restic_cache_dir: '/root/.cache/restic'
+
+# Gatus health check (push endpoint)
+restic_gatus_enabled: true
+restic_gatus_url: '{{ gatus_url }}'
+restic_gatus_key: 'Cron-Jobs_Restic-Backup-B2'
+restic_gatus_token: 'restic-backup'

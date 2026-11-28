@@ -1,0 +1,10 @@
+[Unit]
+Description=Restic Backup Timer ({{ restic_service_name }})
+
+[Timer]
+OnCalendar={{ restic_backup_schedule }}
+Persistent=true
+RandomizedDelaySec=1800
+
+[Install]
+WantedBy=timers.target

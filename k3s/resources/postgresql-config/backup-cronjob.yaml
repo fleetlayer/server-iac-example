@@ -1,0 +1,140 @@
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgresql-backup
+  namespace: postgresql
+spec:
+  schedule: '0 3 * * *' # 3 AM daily
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 1
+  successfulJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 3600
+      template:
+        spec:
+          restartPolicy: OnFailure
+          initContainers:
+            # Step 1: Dump PostgreSQL databases
+            - name: pg-dump
+              # The same image as the server (k3s/apps/postgresql/values.yaml)
+              image: bitnamilegacy/postgresql:17.6.0-debian-12-r4
+              command:
+                - /bin/bash
+                - -c
+                - |
+                  set -euo pipefail
+                  echo "Starting PostgreSQL backup..."
+
+                  # Dump all databases
+                  PGPASSWORD="$POSTGRES_PASSWORD" pg_dumpall \
+                    -h postgresql.postgresql.svc.cluster.local \
+                    -U postgres \
+                    --clean \
+                    --if-exists \
+                    > /backup/postgresql-all.sql
+
+                  echo "Dump complete: $(du -h /backup/postgresql-all.sql)"
+
+                  # Also dump individual databases for easier restore
+                  for db in synapse; do
+                    echo "Dumping $db..."
+                    PGPASSWORD="$POSTGRES_PASSWORD" pg_dump \
+                      -h postgresql.postgresql.svc.cluster.local \
+                      -U postgres \
+                      --clean \
+                      --if-exists \
+                      "$db" > "/backup/postgresql-${db}.sql" 2>/dev/null || echo "Warning: $db may not exist"
+                  done
+
+                  echo "Individual dumps complete"
+                  ls -lh /backup/
+              env:
+                - name: POSTGRES_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: postgresql-credentials
+                      key: postgres-password
+              volumeMounts:
+                - name: backup-staging
+                  mountPath: /backup
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+          containers:
+            # Step 2: Backup to B2 with restic
+            - name: restic-backup
+              image: restic/restic:0.17.3
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -euo pipefail
+                  export RESTIC_REPOSITORY="b2:${B2_BUCKET}:postgresql"
+
+                  echo "Initializing restic repository (if needed)..."
+                  restic init 2>/dev/null || true
+
+                  # Remove stale locks left by previously killed runs
+                  echo "Removing stale locks (if any)..."
+                  restic unlock --remove-all || true
+
+                  echo "Backing up PostgreSQL dumps to B2..."
+                  restic backup /backup \
+                    --tag postgresql \
+                    --tag database
+
+                  echo "Pruning old backups..."
+                  restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --prune
+
+                  echo "Backup complete!"
+                  restic snapshots --latest 3
+
+                  # Ping Gatus on success
+                  echo "Pinging Gatus health check..."
+                  wget -qO /dev/null \
+                    --post-data='' \
+                    --header="Authorization: Bearer postgresql-backup" \
+                    "http://gatus.gatus.svc.cluster.local/api/v1/endpoints/Cron-Jobs_PostgreSQL-Backup/external?success=true" \
+                    2>/dev/null || echo "Gatus ping failed (non-critical)"
+              env:
+                - name: RESTIC_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: restic-credentials
+                      key: restic-password
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: restic-credentials
+                      key: b2-account-id
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: restic-credentials
+                      key: b2-account-key
+                - name: B2_BUCKET
+                  valueFrom:
+                    secretKeyRef:
+                      name: restic-credentials
+                      key: bucket
+              volumeMounts:
+                - name: backup-staging
+                  mountPath: /backup
+                  readOnly: true
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 1Gi
+          volumes:
+            - name: backup-staging
+              emptyDir:
+                sizeLimit: 4Gi

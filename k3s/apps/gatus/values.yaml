@@ -1,0 +1,257 @@
+# Gatus - Automated service health dashboard
+# Chart: https://github.com/TwiN/helm-charts/tree/main/charts/gatus
+# Docs: https://github.com/TwiN/gatus
+
+# Deployment strategy - Recreate required for RWO volumes
+deployment:
+  strategy: Recreate
+
+# Persistence for SQLite database
+persistence:
+  enabled: true
+  size: 1Gi
+  accessModes:
+    - ReadWriteOnce
+
+# Resources
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+
+# ServiceMonitor for Prometheus integration
+serviceMonitor:
+  enabled: true
+  namespace: monitoring
+
+# Gatus configuration
+config:
+  # Enable Prometheus metrics at /metrics
+  metrics: true
+
+  # SQLite storage for history
+  storage:
+    type: sqlite
+    path: /data/data.db
+
+  # UI settings
+  ui:
+    title: Service Status
+    header: Home Lab Status
+
+  # Default settings applied to all endpoints
+  # Using YAML anchors for DRY configuration
+  endpoints:
+    # ============================================
+    # Infrastructure - Core network and hypervisor
+    # ============================================
+    - name: Proxmox
+      group: Infrastructure
+      url: https://10.0.0.10:8006
+      interval: 60s
+      client:
+        insecure: true
+      conditions:
+        - '[STATUS] == 200'
+        - '[RESPONSE_TIME] < 3000'
+
+    - name: K3s Cluster
+      group: Infrastructure
+      url: https://10.0.0.11:6443/livez
+      interval: 60s
+      client:
+        insecure: true
+      conditions:
+        - '[STATUS] == 401'
+        - '[RESPONSE_TIME] < 1000'
+
+    # ============================================
+    # Communication Services
+    # ============================================
+    - name: Matrix Synapse
+      group: Communication
+      url: http://matrix-synapse.matrix.svc.cluster.local:8008/_matrix/client/versions
+      interval: 60s
+      conditions:
+        - '[STATUS] == 200'
+        - '[RESPONSE_TIME] < 2000'
+
+    # ============================================
+    # K3s Platform Services
+    # ============================================
+    - name: ArgoCD
+      group: Platform
+      url: http://argocd-server.argocd.svc.cluster.local:80
+      interval: 60s
+      conditions:
+        - '[STATUS] == 200'
+        - '[RESPONSE_TIME] < 2000'
+
+    - name: Traefik
+      group: Platform
+      url: http://traefik.traefik.svc.cluster.local:8080/ping
+      interval: 60s
+      conditions:
+        - '[STATUS] == 200'
+        - '[RESPONSE_TIME] < 500'
+
+    # Fleetlayer's control plane (docs/services/fleetlayer.md): 200 once its
+    # database answers
+    - name: Fleetlayer
+      group: Platform
+      url: https://fleetlayer.home.example.com/healthz?strict
+      interval: 60s
+      conditions:
+        - '[STATUS] == 200'
+        - '[BODY].ok == true'
+        - '[RESPONSE_TIME] < 5000'
+
+    # ============================================
+    # Observability
+    # ============================================
+    - name: Grafana
+      group: Observability
+      url: http://kube-prometheus-stack-grafana.monitoring.svc.cluster.local:80/api/health
+      interval: 60s
+      conditions:
+        - '[STATUS] == 200'
+        - '[RESPONSE_TIME] < 2000'
+
+    - name: Prometheus
+      group: Observability
+      url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090/-/healthy
+      interval: 60s
+      conditions:
+        - '[STATUS] == 200'
+        - '[RESPONSE_TIME] < 1000'
+
+    - name: Loki
+      group: Observability
+      url: http://loki.loki.svc.cluster.local:3100/ready
+      interval: 60s
+      conditions:
+        - '[STATUS] == 200'
+        - '[RESPONSE_TIME] < 1000'
+
+    # ============================================
+    # External Connectivity
+    # ============================================
+    - name: Internet (Cloudflare)
+      group: External
+      url: https://1.1.1.1
+      interval: 120s
+      client:
+        insecure: true
+      conditions:
+        - '[STATUS] == 200'
+        - '[RESPONSE_TIME] < 1000'
+
+  # External endpoints (push-based heartbeats)
+  # Senders POST to:
+  #   https://status.home.example.com/api/v1/endpoints/{group}_{name}/external?success=true
+  # with Authorization: Bearer <token>
+  #
+  # Gatus derives {group}_{name} from the configured group/name with spaces
+  # normalized to hyphens. Example:
+  #   group: Cron Jobs
+  #   name: Restic Backup B2
+  #   key: Cron-Jobs_Restic-Backup-B2
+  #
+  # Every scheduled job MUST:
+  # 1. Use set -euo pipefail
+  # 2. Report success to Gatus ONLY after the work completes
+  # 3. Configure heartbeat.interval so the expected cadence is enforced
+  external-endpoints:
+    - name: PostgreSQL Backup
+      group: Cron Jobs
+      token: 'postgresql-backup'
+      heartbeat:
+        interval: 25h
+      alerts:
+        - type: custom
+          enabled: true
+          failure-threshold: 1
+          description: 'PostgreSQL backup has not run in 25 hours'
+
+    - name: Restic Backup B2
+      group: Cron Jobs
+      token: 'restic-backup'
+      heartbeat:
+        interval: 25h
+      alerts:
+        - type: custom
+          enabled: true
+          failure-threshold: 1
+          description: 'Restic backup to B2 has not run in 25 hours'
+
+    - name: Tailscale Health
+      group: Cron Jobs
+      token: 'tailscale-health'
+      heartbeat:
+        interval: 70m
+      alerts:
+        - type: custom
+          enabled: true
+          failure-threshold: 1
+          description: 'Proxmox host Tailscale health check has not reported success in 70 minutes'
+
+    # Fleetlayer's hourly database backup (k3s/resources/fleetlayer-config)
+    - name: Fleetlayer Backup
+      group: Cron Jobs
+      token: 'fleetlayer-backup'
+      heartbeat:
+        interval: 2h
+      alerts:
+        - type: custom
+          enabled: true
+          failure-threshold: 1
+          description: "Fleetlayer's control plane database hasn't been backed up in 2 hours"
+
+    # Fleetlayer's hourly audit log check (audit-verify-cronjob.yaml)
+    - name: Fleetlayer Audit
+      group: Cron Jobs
+      token: 'fleetlayer-audit'
+      heartbeat:
+        interval: 2h
+      alerts:
+        - type: custom
+          enabled: true
+          failure-threshold: 1
+          description: "Fleetlayer's audit log failed verification, or the hourly check hasn't passed in 2 hours"
+
+    # Fleetlayer nodes push a heartbeat every 60 s, success=false when unhealthy
+    - name: agents
+      group: Fleetlayer
+      token: 'fleetlayer-agents'
+      heartbeat:
+        interval: 10m
+      alerts:
+        - type: custom
+          enabled: true
+          failure-threshold: 1
+          description: "The agents VM's Fleetlayer node reported a problem or stopped reporting"
+
+    - name: agents-triage
+      group: Fleetlayer
+      token: 'fleetlayer-agents-triage'
+      heartbeat:
+        interval: 10m
+      alerts:
+        - type: custom
+          enabled: true
+          failure-threshold: 1
+          description: "The triage user's Fleetlayer node reported a problem or stopped reporting"
+
+    - name: agents-worker
+      group: Fleetlayer
+      token: 'fleetlayer-agents-worker'
+      heartbeat:
+        interval: 10m
+      alerts:
+        - type: custom
+          enabled: true
+          failure-threshold: 1
+          description: "The worker user's Fleetlayer node reported a problem or stopped reporting"

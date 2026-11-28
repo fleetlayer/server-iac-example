@@ -1,0 +1,249 @@
+---
+# The Proxmox host: packages, Tailscale (subnet router and exit node for the
+# LAN), a Tailscale health heartbeat, Proxmox notifications to Matrix, and the
+# ZFS library paths the K3s LXC needs. Run with: ./scripts/ansible/host.sh
+#
+# Hardware-specific settings (NIC naming, network interfaces, disks) are left
+# out: add them here for your machine.
+- name: Configure the Proxmox host
+  hosts: proxmox_hosts
+  become: true
+  vars:
+    # Routes the host advertises to the tailnet (auto-approved for tag:infra in
+    # terraform/tailscale/acl.json)
+    tailscale_advertise_routes: "{{ [networks.main.subnet, networks.iot.subnet] | join(',') }}"
+  tasks:
+    - name: Read content types enabled on the 'local' storage
+      ansible.builtin.command: pvesh get /storage/local --output-format json
+      register: local_storage
+      changed_when: false
+      check_mode: false
+
+    # Snippets hold cloud-init vendor data for VMs (uploaded by Terraform)
+    - name: Enable snippets on the 'local' storage
+      ansible.builtin.command: pvesm set local --content iso,vztmpl,snippets
+      when: "'snippets' not in (local_storage.stdout | from_json).content.split(',')"
+      changed_when: true
+
+    - name: Add Tailscale repository
+      ansible.builtin.deb822_repository:
+        name: tailscale
+        types: [deb]
+        uris: 'https://pkgs.tailscale.com/stable/debian'
+        signed_by: 'https://pkgs.tailscale.com/stable/debian/{{ ansible_distribution_release }}.noarmor.gpg'
+        suites: ['{{ ansible_distribution_release }}']
+        components: [main]
+        state: present
+        enabled: true
+
+    - name: Install essential packages
+      ansible.builtin.apt:
+        name:
+          - jq
+          - ripgrep
+          - git
+          - curl
+          - vim
+          - apt-transport-https
+          - ca-certificates
+          - gnupg
+          - pv
+          - tailscale
+        state: present
+        update_cache: true
+
+    - name: Install Tailscale health check script
+      ansible.builtin.template:
+        src: '{{ playbook_dir | dirname }}/templates/tailscale-healthcheck.sh.j2'
+        dest: /usr/local/sbin/tailscale-healthcheck.sh
+        mode: '0755'
+        owner: root
+        group: root
+
+    - name: Install Tailscale health check service and timer
+      ansible.builtin.template:
+        src: '{{ playbook_dir | dirname }}/templates/{{ item }}.j2'
+        dest: '/etc/systemd/system/{{ item }}'
+        mode: '0644'
+        owner: root
+        group: root
+      loop:
+        - tailscale-healthcheck.service
+        - tailscale-healthcheck.timer
+      notify: Reload systemd
+
+    - name: Enable Tailscale health check timer
+      ansible.builtin.systemd:
+        name: tailscale-healthcheck.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    # The OAuth client (tag:infra) mints a short-lived, single-use auth key on
+    # each run, so no long-lived auth key is stored on the host
+    - name: Create Tailscale configuration script
+      ansible.builtin.copy:
+        dest: /usr/local/bin/tailscale-up
+        content: |
+          #!/bin/bash
+          set -euo pipefail
+
+          OAUTH_CLIENT_ID="{{ tailscale_host_oauth_client_id }}"
+          OAUTH_CLIENT_SECRET="{{ tailscale_host_oauth_client_secret }}"
+
+          ACCESS_TOKEN=$(curl -fsS -X POST "https://api.tailscale.com/api/v2/oauth/token" \
+            -u "${OAUTH_CLIENT_ID}:${OAUTH_CLIENT_SECRET}" \
+            -d "grant_type=client_credentials" | jq -r '.access_token')
+
+          if [ -z "$ACCESS_TOKEN" ] || [ "$ACCESS_TOKEN" = "null" ]; then
+            echo "Failed to get Tailscale OAuth access token" >&2
+            exit 1
+          fi
+
+          AUTH_KEY=$(curl -fsS -X POST "https://api.tailscale.com/api/v2/tailnet/-/keys" \
+            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d '{
+              "capabilities": {
+                "devices": {
+                  "create": {
+                    "reusable": false,
+                    "ephemeral": false,
+                    "preauthorized": true,
+                    "tags": ["tag:infra"]
+                  }
+                }
+              },
+              "expirySeconds": 300
+            }' | jq -r '.key')
+
+          if [ -z "$AUTH_KEY" ] || [ "$AUTH_KEY" = "null" ]; then
+            echo "Failed to generate Tailscale auth key" >&2
+            exit 1
+          fi
+
+          tailscale up \
+            --authkey="${AUTH_KEY}" \
+            --accept-routes \
+            --advertise-routes={{ tailscale_advertise_routes }} \
+            --advertise-exit-node \
+            --accept-dns=false \
+            --timeout=300s
+        mode: '0700'
+        owner: root
+        group: root
+      no_log: true
+      notify:
+        - Run Tailscale configuration script
+      tags: [tailscale]
+
+    - name: Enable IP forwarding for subnet routing
+      ansible.posix.sysctl:
+        name: '{{ item }}'
+        value: '1'
+        state: present
+        reload: true
+      loop:
+        - net.ipv4.ip_forward
+        - net.ipv6.conf.all.forwarding
+
+    # Proxmox notifications -> Matrix #infrastructure-alerts. The webhook posts
+    # Alertmanager-format JSON to the alertmanager-matrix receiver via
+    # k3s/resources/monitoring-config/pve-notify-ingress.yaml. Only
+    # warning/error/unknown are routed: "unknown" is root mail forwarded by
+    # proxmox-mail-forward (ZED, smartd); routine reports (info) are dropped.
+    - name: Configure Proxmox notification webhook to Matrix
+      ansible.builtin.shell: |
+        set -euo pipefail
+        name=matrix-infra-alerts
+        url=https://matrix-alerts.{{ site.home_domain }}/alerts/infrastructure-alerts
+        b64() { printf '%s' "$1" | base64 -w0; }
+        body="$(b64 "$PVE_NOTIFY_BODY")"
+        ctype="name=Content-Type,value=$(b64 application/json)"
+        auth="name=Authorization,value=$(b64 "$PVE_NOTIFY_AUTH_HEADER")"
+        secret="name=auth,value=$(b64 "$(printf '%s:%s' "$PVE_NOTIFY_USER" "$PVE_NOTIFY_PASSWORD" | base64 -w0)")"
+        comment='Matrix #infrastructure-alerts (managed by Ansible host.yml)'
+        if current="$(pvesh get "/cluster/notifications/endpoints/webhook/$name" --output-format json 2>/dev/null)"; then
+          want="$(jq -cn --arg url "$url" --arg body "$body" --arg c "$ctype" --arg a "$auth" '{url: $url, method: "post", body: $body, header: [$c, $a]}')"
+          have="$(jq -c '{url, method, body, header}' <<<"$current")"
+          pvesh set "/cluster/notifications/endpoints/webhook/$name" --url "$url" --method post \
+            --body "$body" --header "$ctype" --header "$auth" --secret "$secret" --comment "$comment"
+          [[ "$want" == "$have" ]] || echo CHANGED
+        else
+          pvesh create /cluster/notifications/endpoints/webhook --name "$name" --url "$url" --method post \
+            --body "$body" --header "$ctype" --header "$auth" --secret "$secret" --comment "$comment"
+          echo CHANGED
+        fi
+      args:
+        executable: /bin/bash
+      environment:
+        PVE_NOTIFY_USER: '{{ pve_notify_webhook_user }}'
+        PVE_NOTIFY_PASSWORD: '{{ pve_notify_webhook_password }}'
+        PVE_NOTIFY_AUTH_HEADER: !unsafe 'Basic {{ secrets.auth }}'
+        PVE_NOTIFY_BODY: !unsafe >-
+          {"version": "4", "status": "firing", "receiver": "proxmox",
+          "alerts": [{"status": "firing",
+          "labels": {"alertname": "Proxmox", "severity": {{ json severity }}},
+          "annotations": {"summary": {{ json title }}, "description": {{ json message }}}}]}
+      register: pve_notify_webhook
+      changed_when: "'CHANGED' in pve_notify_webhook.stdout"
+      no_log: true
+
+    - name: Route Proxmox warnings and errors to the Matrix webhook
+      ansible.builtin.shell: |
+        set -euo pipefail
+        args=(--target matrix-infra-alerts --match-severity warning,error,unknown --mode all
+              --comment 'Warnings, errors and forwarded root mail (managed by Ansible host.yml)')
+        if current="$(pvesh get /cluster/notifications/matchers/matrix-alerts --output-format json 2>/dev/null)"; then
+          pvesh set /cluster/notifications/matchers/matrix-alerts "${args[@]}"
+          jq -e '(.target == ["matrix-infra-alerts"])
+                 and (([."match-severity"[] | split(",")[]] | sort) == ["error", "unknown", "warning"])' <<<"$current" >/dev/null || echo CHANGED
+        else
+          pvesh create /cluster/notifications/matchers --name matrix-alerts "${args[@]}"
+          echo CHANGED
+        fi
+      args:
+        executable: /bin/bash
+      register: pve_notify_matcher
+      changed_when: "'CHANGED' in pve_notify_matcher.stdout"
+
+    # The K3s LXC bind-mounts the host's ZFS libraries
+    # (configure_lxc_container_on_host.yml), whose versions change with
+    # Proxmox upgrades: record the current paths in config/zfs-library-paths.yaml
+    - name: Gather absolute ZFS library paths
+      ansible.builtin.shell: |
+        set -o pipefail
+        for lib in zfs zpool nvpair uutil zfs_core; do
+          echo "${lib}_path=$(readlink -f \
+            $(ls /usr/lib/x86_64-linux-gnu/lib${lib}.so.* | sort -V | tail -1))"
+        done
+      args:
+        executable: /bin/bash
+      register: zfs_libs
+      changed_when: false
+
+    - name: Save config/zfs-library-paths.yaml locally
+      ansible.builtin.copy:
+        dest: '{{ playbook_dir }}/../../config/zfs-library-paths.yaml'
+        content: |
+          # ZFS library paths for K3s container configuration (generated by ansible/playbooks/host.yml)
+          {{ zfs_libs.stdout_lines | map('split', '=') | items2dict(key_name=0, value_name=1) | to_nice_yaml(indent=2) }}
+        mode: '0644'
+      delegate_to: localhost
+      connection: local
+      become: false
+
+  handlers:
+    - name: Run Tailscale configuration script
+      ansible.builtin.command: /usr/local/bin/tailscale-up
+      changed_when: true
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+- name: Install Prometheus node exporter on the Proxmox host
+  import_playbook: prometheus_node_exporter.yml
+
+- name: Install the Prometheus PVE exporter on the Proxmox host
+  import_playbook: pve_exporter.yml

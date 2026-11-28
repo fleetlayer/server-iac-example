@@ -1,0 +1,89 @@
+---
+# The agents VM (ansible/roles/agents_vm, docs/services/agents-vm.md): node exporter with the systemd collector
+# for system units, plus agents-vm-user-units-metrics (every minute, textfile collector) for the agent users' own
+# units. Scrape job agents-vm in k3s/apps/kube-prometheus-stack/values.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: agents-vm-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: agents-vm
+      rules:
+        - alert: AgentsVMDown
+          expr: up{job="agents-vm"} == 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Prometheus can't scrape the agents VM"
+            description: >-
+              Node exporter on the agents VM (10.0.0.37:9100) doesn't answer, so its disk, memory and units aren't
+              watched. Check the VM, prometheus-node-exporter.service and its firewall.
+        - alert: AgentsVMUnitsReportStale
+          expr: time() - agents_vm_user_units_last_run_seconds{job="agents-vm"} > 300
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The agents VM's user unit report has stopped"
+            description: >-
+              agents-vm-user-units-metrics hasn't run for {{ $value | humanizeDuration }}, so the agent users'
+              own services aren't watched. On the VM: journalctl -u agents-vm-user-units-metrics.
+        - alert: AgentsVMUserUnitDown
+          expr: agents_vm_user_unit_active{job="agents-vm"} == 0 or agents_vm_user_manager_up{job="agents-vm"} == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.unit }} isn't running for {{ $labels.user }} on the agents VM"
+            description: >-
+              A user unit that should always run ({{ $labels.user }}'s {{ $labels.unit }}, or the user's whole systemd
+              manager) has been down for 5 minutes. On the VM, as that user: systemctl --user status {{ $labels.unit }};
+              journalctl --user -u {{ $labels.unit }}.
+        - alert: AgentsVMUnitFailed
+          expr: >-
+            node_systemd_unit_state{job="agents-vm",state="failed"} == 1
+            or agents_vm_user_units_failed{job="agents-vm"} > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: 'A systemd unit has failed on the agents VM'
+            description: >-
+              {{ with $labels.name }}The system unit {{ . }}{{ else }}{{ $value }} of {{ $labels.user }}'s user
+              units{{ end }} failed. On the VM: systemctl --failed (or systemctl --user --failed as that user).
+        - alert: AgentsVMUnitRestarting
+          expr: >-
+            increase(node_systemd_service_restart_total{job="agents-vm"}[30m]) > 3
+            or increase(agents_vm_user_unit_restarts_total{job="agents-vm"}[30m]) > 3
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{ $labels.name }}{{ $labels.unit }} keeps restarting on the agents VM'
+            description: >-
+              systemd restarted it {{ $value | printf "%.0f" }} times in 30 minutes: it's up but crash-looping (services
+              with Restart=on-failure never reach "failed"). Check its journal.
+        - alert: AgentsVMDiskSpaceLow
+          expr: >-
+            node_filesystem_avail_bytes{job="agents-vm",fstype=~"ext4|xfs|btrfs"}
+            / node_filesystem_size_bytes{job="agents-vm",fstype=~"ext4|xfs|btrfs"} < 0.15
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{ $labels.mountpoint }} on the agents VM is low on space'
+            description: '{{ $value | humanizePercentage }} of {{ $labels.mountpoint }} is free.'
+        - alert: AgentsVMMemoryLow
+          expr: node_memory_MemAvailable_bytes{job="agents-vm"} / node_memory_MemTotal_bytes{job="agents-vm"} < 0.1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: 'The agents VM is low on memory'
+            description: >-
+              {{ $value | humanizePercentage }} of its memory is available; agent sessions
+              will be OOM-killed next. Look for runaway sessions (ps aux --sort=-rss).

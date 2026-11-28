@@ -1,0 +1,41 @@
+---
+# The private port only from Traefik, the backup's health check and the audit
+# check; the hooks
+# port only from cloudflared, the one public path in
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fleetlayer-control
+  namespace: fleetlayer
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: fleetlayer
+      app.kubernetes.io/component: main
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - port: 7600
+          protocol: TCP
+    # The hourly audit check calls GET /v1/audit/verify (audit-verify-cronjob.yaml)
+    - from:
+        - podSelector:
+            matchLabels:
+              app: fleetlayer-audit-verify
+      ports:
+        - port: 7600
+          protocol: TCP
+    - from:
+        - podSelector:
+            matchLabels:
+              app: cloudflared
+      ports:
+        - port: 7601
+          protocol: TCP

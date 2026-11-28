@@ -1,0 +1,71 @@
+---
+# Hourly check of the Fleetlayer control plane's tamper-evident audit log. The
+# server walks the chain itself (GET /v1/audit/verify, Fleetlayer v0.3.10):
+# 200 with result OK, or 409 with FAILED and how many problems, so `curl -f`
+# fails the job on a break and the heartbeat to Gatus (Cron Jobs / Fleetlayer
+# Audit, 2h) never goes. The job needs neither the database nor the audit key:
+# only its own admin token, audit-check (1Password item
+# fleetlayer-token-audit-check). It deliberately doesn't open the database
+# itself: a second process on the live SQLite file can hold its lock.
+# To see which rows broke: `fleetlayer-control audit verify` in the pod.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fleetlayer-audit-verify
+  namespace: fleetlayer
+spec:
+  schedule: '41 * * * *'
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app: fleetlayer-audit-verify
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: verify
+              image: curlimages/curl:8.22.0
+              command:
+                - sh
+                - -euc
+                - |
+                  # A new pod's connections are refused for its first seconds,
+                  # until k3s's network policy controller has programmed it
+                  curl -fsS --max-time 120 --retry 8 --retry-delay 5 --retry-connrefused -H "Authorization: Bearer $(cat /run/secrets/audit-check/token)" \
+                    http://fleetlayer-main.fleetlayer.svc.cluster.local:7600/v1/audit/verify
+                  echo
+                  curl -fsS -o /dev/null --retry 8 --retry-delay 5 --retry-connrefused -X POST -H 'Authorization: Bearer fleetlayer-audit' \
+                    'http://gatus.gatus.svc.cluster.local/api/v1/endpoints/Cron-Jobs_Fleetlayer-Audit/external?success=true'
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  memory: 64Mi
+              volumeMounts:
+                - name: token
+                  mountPath: /run/secrets/audit-check
+                  readOnly: true
+          volumes:
+            - name: token
+              secret:
+                secretName: fleetlayer-audit-check

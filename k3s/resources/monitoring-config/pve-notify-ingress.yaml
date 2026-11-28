@@ -1,0 +1,63 @@
+---
+# Proxmox notifications -> #infrastructure-alerts.
+# The Proxmox host's notification system has a webhook target (configured in
+# ansible/playbooks/host.yml) that posts Alertmanager-format JSON to the
+# alertmanager-matrix receiver. Outbound SMTP is blocked upstream, so this is
+# the only way Proxmox alerts (backup failures, ZFS events, root mail) leave
+# the host. Traefik SNATs client IPs, so access is basic auth, not an IP list.
+# 1Password item: pve-notify-webhook (vault infrastructure)
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: pve-notify-basic-auth
+  namespace: monitoring
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: onepassword-connect
+    kind: ClusterSecretStore
+  target:
+    name: pve-notify-basic-auth
+    creationPolicy: Owner
+    template:
+      type: Opaque
+      data:
+        users: '{{ htpasswd .username .password }}'
+  data:
+    - secretKey: username
+      remoteRef:
+        key: pve-notify-webhook
+        property: username
+    - secretKey: password
+      remoteRef:
+        key: pve-notify-webhook
+        property: password
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: pve-notify-basic-auth
+  namespace: monitoring
+spec:
+  basicAuth:
+    secret: pve-notify-basic-auth
+    removeHeader: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: pve-notify
+  namespace: monitoring
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    # Only the infrastructure-alerts receiver path; nothing else of the bridge.
+    - match: Host(`matrix-alerts.home.example.com`) && Path(`/alerts/infrastructure-alerts`)
+      kind: Rule
+      middlewares:
+        - name: pve-notify-basic-auth
+      services:
+        - name: alertmanager-matrix
+          port: 8080
+  tls: {}

@@ -1,0 +1,342 @@
+---
+# Common K3s installation tasks for LXC containers
+# Usage:
+#   - name: Install K3s base components
+#     ansible.builtin.include_tasks: ../tasks/install_k3s_base.yml
+#     vars:
+#       k3s_version: 'v1.36.5+k3s1'
+#       k3s_token: '{{ k3s_cluster_token | default(ansible_machine_id) }}'
+#       enable_zfs_support: true  # Optional, defaults to true
+#       k3s_registry_mirror: ''   # Optional: a pull-through cache for docker.io, e.g. https://registry.example.com/v2/dockerhub
+#       k3s_python_kubernetes_from_apt: false  # Optional: Debian 13+ refuses system-wide pip installs
+
+- name: Update apt cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install required packages for k3s
+  ansible.builtin.apt:
+    name: '{{ k3s_base_packages + (k3s_extra_packages | default([])) }}'
+    state: present
+  vars:
+    k3s_base_packages:
+      - curl
+      - git
+      - vim
+      - jq
+      - ripgrep
+      - ca-certificates
+      - iptables
+      - socat
+      - conntrack
+      - ipset
+      - python3-pip
+
+- name: Install kubernetes Python package via pip
+  ansible.builtin.pip:
+    name: kubernetes>=24.2.0
+    executable: pip3
+  when: not (k3s_python_kubernetes_from_apt | default(false))
+
+- name: Install kubernetes Python package via apt
+  ansible.builtin.apt:
+    name: python3-kubernetes
+    state: present
+  when: k3s_python_kubernetes_from_apt | default(false)
+
+- name: Download k3s installation script
+  ansible.builtin.get_url:
+    url: https://get.k3s.io
+    dest: /tmp/k3s-install.sh
+    mode: '0755'
+  tags: [k3s_install]
+
+- name: Create K3s config directory
+  ansible.builtin.file:
+    path: /etc/rancher/k3s
+    state: directory
+    mode: '0755'
+
+- name: Deploy registries.yaml for a docker.io pull-through mirror
+  ansible.builtin.copy:
+    content: |
+      mirrors:
+        docker.io:
+          endpoint:
+            - '{{ k3s_registry_mirror }}'
+    dest: /etc/rancher/k3s/registries.yaml
+    mode: '0644'
+  when: k3s_registry_mirror | default('') | length > 0
+
+# The installer is also the upgrade path: it replaces the binary, rewrites the
+# unit and restarts k3s (running pods keep running). Kubernetes only supports
+# one minor version per upgrade, so a bigger jump is a series of runs:
+#   ./scripts/ansible/k3s_lxc.sh --tags k3s_install -e k3s_version=v1.N.x+k3s1
+# ending at the version pinned in ansible/playbooks/k3s_lxc.yml.
+- name: Read installed k3s version
+  ansible.builtin.command: /usr/local/bin/k3s --version
+  register: k3s_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [k3s_install]
+
+- name: Refuse to skip a Kubernetes minor version
+  ansible.builtin.assert:
+    that: >-
+      (k3s_version | regex_replace('^v1\\.(\\d+)\\..*$', '\\1') | int)
+      - (k3s_installed.stdout | regex_search('k3s version v1\\.(\\d+)\\.', '\\1') | first | int)
+      <= 1
+    fail_msg: >-
+      k3s {{ k3s_installed.stdout_lines[0] }} can't go straight to {{ k3s_version }}:
+      upgrade one minor version per run with -e k3s_version=...
+  when: k3s_installed.rc == 0
+  tags: [k3s_install]
+
+- name: Install or upgrade k3s server
+  environment:
+    INSTALL_K3S_VERSION: '{{ k3s_version }}'
+    K3S_TOKEN: '{{ k3s_token }}'
+    INSTALL_K3S_EXEC: '--disable traefik --disable servicelb --write-kubeconfig-mode 644'
+  ansible.builtin.command: /tmp/k3s-install.sh
+  when: k3s_installed.rc != 0 or ('k3s version ' ~ k3s_version ~ ' ') not in k3s_installed.stdout
+  changed_when: true
+  tags: [k3s_install]
+
+- name: Wait for k3s service to be active
+  ansible.builtin.systemd:
+    name: k3s
+    state: started
+    enabled: true
+  tags: [k3s_install]
+
+- name: Wait for k3s to be ready
+  ansible.builtin.command: k3s kubectl get nodes
+  register: k3s_ready
+  until: k3s_ready.rc == 0
+  retries: 30
+  delay: 5
+  changed_when: false
+  tags: [k3s_install]
+
+- name: Wait for the node to report Ready
+  ansible.builtin.command: k3s kubectl wait --for=condition=Ready node --all --timeout=300s
+  changed_when: false
+  tags: [k3s_install]
+
+- name: Create .kube directory
+  ansible.builtin.file:
+    path: /root/.kube
+    state: directory
+    mode: '0755'
+
+- name: Copy kubeconfig to standard location
+  ansible.builtin.copy:
+    src: /etc/rancher/k3s/k3s.yaml
+    dest: /root/.kube/config
+    remote_src: true
+    mode: '0600'
+  tags: [k3s_install]
+
+- name: Install Helm
+  ansible.builtin.shell: |
+    set -o pipefail
+    curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+  args:
+    creates: /usr/local/bin/helm
+
+- name: Install Helm diff plugin
+  ansible.builtin.command: helm plugin install https://github.com/databus23/helm-diff
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  register: helm_diff_install
+  failed_when: helm_diff_install.rc != 0 and "already exists" not in helm_diff_install.stderr
+  changed_when: helm_diff_install.rc == 0
+
+# OpenEBS ZFS LocalPV installation
+- name: Install OpenEBS for ZFS support
+  when:
+    - enable_zfs_support | default(true)
+    - install_openebs_via_helm | default(true)
+  block:
+    - name: Add OpenEBS Helm repository
+      kubernetes.core.helm_repository:
+        name: openebs
+        repo_url: https://openebs.github.io/charts
+      environment:
+        KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+
+    - name: Update Helm repositories
+      ansible.builtin.command: helm repo update
+      environment:
+        KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+      changed_when: false
+
+    - name: Create OpenEBS namespace
+      kubernetes.core.k8s:
+        name: openebs
+        api_version: v1
+        kind: Namespace
+        state: present
+      environment:
+        KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+
+    - name: Create OpenEBS values file
+      ansible.builtin.copy:
+        content: |
+          # Disable components we don't need
+          jiva:
+            enabled: false
+          cstor:
+            enabled: false
+          mayastor:
+            enabled: false
+          localprovisioner:
+            enabled: false
+          ndm:
+            enabled: false
+          ndmOperator:
+            enabled: false
+
+          # Enable ZFS LocalPV operator only
+          zfs-localpv:
+            enabled: true
+            zfsNode:
+              # Topology keys the CSI driver reports (openebs.io/nodeid is
+              # always added; PVs pin to it). The default "All" copies every
+              # node label into CSIStorageCapacity objects, and the API server
+              # warns about the deprecated beta.kubernetes.io/* labels on each
+              # capacity update (~3k log lines/day).
+              allowedTopologyKeys: 'kubernetes.io/hostname'
+        dest: /tmp/openebs-values.yaml
+        mode: '0644'
+
+    - name: Deploy OpenEBS
+      kubernetes.core.helm:
+        name: openebs
+        chart_ref: openebs/openebs
+        chart_version: '3.10.0'
+        release_namespace: openebs
+        create_namespace: true
+        values_files:
+          - /tmp/openebs-values.yaml
+        state: present
+      environment:
+        KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+
+    - name: Set default OpenEBS ZFS manifest version
+      ansible.builtin.set_fact:
+        openebs_zfs_manifest_version: 'v2.4.0'
+      when: openebs_zfs_manifest_version is not defined
+
+    - name: Define OpenEBS ZFS CRD manifests
+      ansible.builtin.set_fact:
+        openebs_zfs_crd_manifests:
+          - filename: zfsvolume-crd.yaml
+            resource: zfsvolumes.zfs.openebs.io
+          - filename: zfsnode-crd.yaml
+            resource: zfsnodes.zfs.openebs.io
+          - filename: zfssnapshot-crd.yaml
+            resource: zfssnapshots.zfs.openebs.io
+          - filename: zfsbackup-crd.yaml
+            resource: zfsbackups.zfs.openebs.io
+          - filename: zfsrestore-crd.yaml
+            resource: zfsrestores.zfs.openebs.io
+
+    - name: Download OpenEBS ZFS CRD manifests
+      ansible.builtin.get_url:
+        url: 'https://raw.githubusercontent.com/openebs/zfs-localpv/{{ openebs_zfs_manifest_version }}/deploy/yamls/{{ item.filename }}'
+        dest: '/tmp/{{ item.filename }}'
+        mode: '0644'
+        force: true
+      loop: '{{ openebs_zfs_crd_manifests }}'
+      loop_control:
+        label: '{{ item.filename }}'
+
+    - name: Ensure OpenEBS ZFS CRDs are present
+      kubernetes.core.k8s:
+        kubeconfig: /etc/rancher/k3s/k3s.yaml
+        state: present
+        src: '/tmp/{{ item.filename }}'
+      loop: '{{ openebs_zfs_crd_manifests }}'
+      loop_control:
+        label: '{{ item.resource }}'
+
+    - name: Wait for OpenEBS deployment
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: StatefulSet
+        namespace: openebs
+        name: openebs-zfs-localpv-controller
+        kubeconfig: /etc/rancher/k3s/k3s.yaml
+      register: openebs_deployment
+      until: openebs_deployment.resources | length > 0 and (openebs_deployment.resources[0].status.readyReplicas | default(0)) > 0
+      retries: 30
+      delay: 10
+
+    # Chart 3.10.0 hardcodes --v=5 on csi-provisioner, which logs every gRPC
+    # call ("GRPC error: <nil>", ~3k lines/day). Same args, default verbosity.
+    # Re-applied after any helm upgrade, since this task runs after it.
+    - name: Lower OpenEBS csi-provisioner log verbosity
+      kubernetes.core.k8s:
+        kubeconfig: /etc/rancher/k3s/k3s.yaml
+        state: patched
+        kind: StatefulSet
+        namespace: openebs
+        name: openebs-zfs-localpv-controller
+        definition:
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: csi-provisioner
+                    args:
+                      - '--csi-address=$(ADDRESS)'
+                      - '--v=2'
+                      - '--feature-gates=Topology=true'
+                      - '--strict-topology'
+                      - '--leader-election'
+                      - '--enable-capacity=true'
+                      - '--extra-create-metadata=true'
+                      - '--default-fstype=ext4'
+
+    - name: Create ZFS StorageClass
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: storage.k8s.io/v1
+          kind: StorageClass
+          metadata:
+            name: '{{ item.name }}'
+            annotations: '{{ item.annotations | default({}) }}'
+          provisioner: zfs.csi.openebs.io
+          parameters:
+            poolname: '{{ item.poolname }}'
+            fstype: 'zfs'
+            compression: 'lz4'
+            dedup: 'off'
+            recordsize: '128k'
+          reclaimPolicy: Delete
+          volumeBindingMode: WaitForFirstConsumer
+          allowVolumeExpansion: true
+        kubeconfig: /etc/rancher/k3s/k3s.yaml
+      loop: '{{ zfs_storage_classes }}'
+      when: zfs_storage_classes is defined
+      tags: [storage_classes]
+
+    # K3s' local-storage addon marks local-path as the default class too, so
+    # there were two defaults (Kubernetes picks the newest). local-path stays
+    # for the PVCs that name it explicitly (ansible/playbooks/zfs.yml). K3s re-applies
+    # its addon manifest only when the manifest changes (a K3s upgrade), and
+    # upgrades run this playbook, which puts this back afterwards.
+    - name: Make local-path a non-default StorageClass
+      kubernetes.core.k8s:
+        kubeconfig: /etc/rancher/k3s/k3s.yaml
+        state: patched
+        kind: StorageClass
+        name: local-path
+        definition:
+          metadata:
+            annotations:
+              storageclass.kubernetes.io/is-default-class: 'false'
+      tags: [storage_classes]

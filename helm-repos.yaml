@@ -1,0 +1,34 @@
+---
+# Central configuration for all Helm repositories used in this project
+# Format: repo-name: repo-url
+repositories:
+  external-secrets: https://charts.external-secrets.io
+  onepassword: https://1password.github.io/connect-helm-charts
+  jetstack: https://charts.jetstack.io
+  traefik: https://traefik.github.io/charts
+  metallb: https://metallb.github.io/metallb
+  stakater: https://stakater.github.io/stakater-charts
+  prometheus-community: https://prometheus-community.github.io/helm-charts
+  grafana: https://grafana.github.io/helm-charts
+  twin: https://twin.github.io/helm-charts
+  bjw-s: oci://ghcr.io/bjw-s/helm # OCI registry
+  ananace: https://ananace.gitlab.io/charts
+  emberstack: https://emberstack.github.io/helm-charts
+  tailscale: https://pkgs.tailscale.com/helmcharts
+
+# URL-to-name mapping for validation scripts
+# This maps ArgoCD repoURL values to local repo names
+url_mappings:
+  'https://charts.external-secrets.io': external-secrets
+  'https://1password.github.io/connect-helm-charts': onepassword
+  'https://charts.jetstack.io': jetstack
+  'https://traefik.github.io/charts': traefik
+  'https://metallb.github.io/metallb': metallb
+  'https://stakater.github.io/stakater-charts': stakater
+  'https://prometheus-community.github.io/helm-charts': prometheus-community
+  'https://grafana.github.io/helm-charts': grafana
+  'https://twin.github.io/helm-charts': twin
+  'oci://ghcr.io/bjw-s/helm': bjw-s
+  'https://ananace.gitlab.io/charts': ananace
+  'https://emberstack.github.io/helm-charts': emberstack
+  'https://pkgs.tailscale.com/helmcharts': tailscale

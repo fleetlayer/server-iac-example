@@ -1,0 +1,48 @@
+---
+# Automatic security updates for Debian/Ubuntu hosts: unattended-upgrades
+# restricted to the distribution's security pocket, no automatic reboots.
+# Also applies any pending security updates immediately so a newly covered
+# host is not left waiting for the next daily run.
+
+- name: Install unattended-upgrades
+  ansible.builtin.apt:
+    name: unattended-upgrades
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Enable the daily package list refresh and unattended upgrade run
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      // Managed by Ansible (security_updates role)
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+      APT::Periodic::AutocleanInterval "7";
+
+- name: Restrict unattended-upgrades to security updates
+  ansible.builtin.template:
+    src: 52unattended-upgrades-security.j2
+    dest: /etc/apt/apt.conf.d/52unattended-upgrades-security
+    owner: root
+    group: root
+    mode: '0644'
+
+# Fails (rc != 0) if any security update could not be installed.
+- name: Apply pending security updates now
+  ansible.builtin.command: unattended-upgrade -v
+  register: security_updates_run
+  changed_when: "'Packages that will be upgraded:' in security_updates_run.stdout"
+
+- name: Check whether the host needs a reboot
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: security_updates_reboot_required
+
+- name: Report hosts that need a reboot (not rebooted automatically)
+  ansible.builtin.debug:
+    msg: 'REBOOT REQUIRED on {{ inventory_hostname }} to finish security updates'
+  when: security_updates_reboot_required.stat.exists

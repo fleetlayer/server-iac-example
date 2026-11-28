@@ -1,0 +1,20 @@
+# Managed by Ansible (ansible/roles/agents_vm). herdr's server, so this user's
+# tabs keep running with no client attached. Attach from your laptop with
+# `herdr machine add <user>@agents`.
+[Unit]
+Description=herdr server
+
+[Service]
+ExecStart=/usr/local/bin/herdr server
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=5
+# A stop SIGTERMs only herdr, which saves its tabs and lets the restarted
+# server resume each agent; the rest of the cgroup goes after that
+KillMode=mixed
+TimeoutStopSec=30
+# When the kernel's OOM killer takes one agent, keep the other tabs running
+OOMPolicy=continue
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,29 @@
+#!/bin/bash
+# Managed by Ansible (ansible/roles/agents_vm/files/claude-ensure-install): makes
+# sure this user's ~/.local/bin/claude is Claude Code's own link into
+# ~/.local/share/claude/versions/, the way its installer and updater leave it.
+# Anything else is put right: a link elsewhere (say into a temporary directory a
+# reboot wiped), a dangling link or a plain file. It relinks to the newest
+# installed version, and runs the installer only when there's none. Prints what
+# it did: "ok", "relinked <version> (was <target>)" or "installed <version>".
+set -euo pipefail
+bin="$HOME/.local/bin/claude"
+vers="$HOME/.local/share/claude/versions"
+was="$(readlink "$bin" 2>/dev/null || { [ -e "$bin" ] && echo "a plain file"; } || echo missing)"
+target="$(readlink -f "$bin" 2>/dev/null || true)"
+case "$target" in
+  "$vers"/*) if [ -x "$target" ] && [ -L "$bin" ]; then echo ok; exit 0; fi ;;
+esac
+newest="$(find "$vers" -mindepth 1 -maxdepth 1 -type f -perm -u+x -printf '%f\n' 2>/dev/null | sort -V | tail -n 1)"
+if [ -n "$newest" ]; then
+  mkdir -p "$HOME/.local/bin"
+  ln -sfn "$vers/$newest" "$bin"
+  echo "relinked $newest (was $was)"
+  exit 0
+fi
+curl -fsSL https://claude.ai/install.sh | bash >&2
+target="$(readlink -f "$bin" 2>/dev/null || true)"
+case "$target" in
+  "$vers"/*) echo "installed ${target##*/}" ;;
+  *) echo "Claude Code's installer left $bin pointing at '$target', not under $vers" >&2; exit 1 ;;
+esac

@@ -1,0 +1,27 @@
+---
+# Tailscale operator chart values
+# https://github.com/tailscale/tailscale/blob/main/cmd/k8s-operator/deploy/chart/values.yaml
+
+# The OAuth client is the Secret `operator-oauth` (client_id, client_secret)
+# from the ExternalSecret in k3s/resources/tailscale-operator-config.
+oauth: {}
+
+operatorConfig:
+  hostname: k3s-operator
+  # The ACL lets tag:k8s-operator own tag:k8s (terraform/tailscale/acl.json)
+  defaultTags:
+    - tag:k8s-operator
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+# Each Ingress gets a proxy pod tagged tag:k8s, the only tag tag:agents may reach
+proxyConfig:
+  defaultTags: tag:k8s
+
+# No API server proxy: kubectl stays on the LAN
+apiServerProxyConfig:
+  mode: 'false'

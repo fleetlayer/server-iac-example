@@ -1,0 +1,16 @@
+# Managed by Ansible (ansible/roles/agents_vm). This user's Fleetlayer node.
+# Config: ~/.config/fleetlayer/node.yaml.
+[Unit]
+Description=Fleetlayer node
+After=network-online.target herdr.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/fleetlayer-node run
+# Its plugins run herdr and claude
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

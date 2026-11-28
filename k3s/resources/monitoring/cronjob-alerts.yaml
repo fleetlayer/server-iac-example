@@ -1,0 +1,29 @@
+---
+# kube-prometheus-stack's KubeJobFailed only fires while a failed Job still exists. A CronJob that runs every 15
+# minutes with failedJobsHistoryLimit: 1 replaces its failed Job before the alert's 15m `for` passes, so a check
+# that fails every run only shows up as rare blips.
+# This alert watches the CronJob itself: no success for two schedule intervals plus 30 minutes.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cronjob-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: cronjobs
+      rules:
+        - alert: CronJobNotSucceeding
+          expr: >-
+            (time() - kube_cronjob_status_last_successful_time)
+            > 2 * (kube_cronjob_next_schedule_time - kube_cronjob_status_last_schedule_time) + 1800
+            and on (namespace, cronjob) kube_cronjob_spec_suspend == 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: 'CronJob {{ $labels.namespace }}/{{ $labels.cronjob }} has not succeeded recently'
+            description: >-
+              Its last successful run was {{ $value | humanizeDuration }} ago, more than two schedule intervals.
+              Check its latest Job's pod logs: kubectl -n {{ $labels.namespace }} get jobs

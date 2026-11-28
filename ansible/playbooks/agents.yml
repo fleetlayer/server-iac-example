@@ -1,0 +1,17 @@
+---
+# The agents VM (terraform/proxmox/agents-vm.tf). Run with
+# ./scripts/ansible/agents.sh. Runbook: docs/services/agents-vm.md.
+- name: Configure the agents VM
+  hosts: agents
+  become: true
+
+  pre_tasks:
+    - name: Wait for the VM to be ready
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+        delay: 5
+
+  roles:
+    - common
+    - security_updates
+    - agents_vm

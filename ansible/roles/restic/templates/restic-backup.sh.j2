@@ -1,0 +1,84 @@
+#!/bin/bash
+# Restic backup script for {{ inventory_hostname }}
+set -euo pipefail
+
+# Load environment
+source {{ (restic_config_dir ~ '/env') | quote }}
+
+RESTIC="{{ restic_install_dir }}/restic"
+EXCLUDE_FILE="{{ restic_config_dir }}/exclude"
+
+echo "[$(date -Iseconds)] Starting backup for {{ inventory_hostname }}"
+
+run_restic_job() {
+  local job_name="$1"
+  local repo_path="$2"
+  shift 2
+
+  export RESTIC_REPOSITORY="b2:{{ restic_b2_bucket }}:${repo_path}"
+
+  echo "[$(date -Iseconds)] Starting restic job: ${job_name}"
+  echo "[$(date -Iseconds)] Repository: ${RESTIC_REPOSITORY}"
+
+  # A run killed mid-way (reboot, OOM, timeout) leaves an exclusive lock in
+  # the repo and every later run fails here with "repository is already
+  # locked" - which, because this script is fail-fast, also skips every job
+  # after it. `unlock` only removes locks whose owning process is gone.
+  "$RESTIC" unlock
+
+  "$RESTIC" backup \
+      --exclude-file="$EXCLUDE_FILE" \
+      --tag="{{ inventory_hostname }}" \
+      --tag="$job_name" \
+      "$@" \
+      --verbose
+
+  echo "[$(date -Iseconds)] Restic job ${job_name} backup complete"
+
+  # Clear any stale repository locks before retention. This avoids the backup
+  # service failing after a successful snapshot save because an old lock blocks
+  # forget/prune.
+  "$RESTIC" unlock
+
+{% if restic_prune_enabled %}
+  "$RESTIC" forget \
+      --keep-daily {{ restic_keep_daily }} \
+      --keep-weekly {{ restic_keep_weekly }} \
+      --keep-monthly {{ restic_keep_monthly }} \
+      --prune
+{% endif %}
+
+  echo "[$(date -Iseconds)] Restic job ${job_name} finished"
+}
+
+# Run pre-backup commands if defined
+{% if restic_pre_backup_commands is defined %}
+{% for cmd in restic_pre_backup_commands %}
+echo "[$(date -Iseconds)] Running pre-backup: {{ cmd }}"
+{{ cmd }}
+{% endfor %}
+{% endif %}
+
+# Perform each named backup job sequentially. This keeps repositories separate
+# in B2 while preserving a single scheduled backup run.
+{% for job in restic_effective_jobs %}
+run_restic_job "{{ job.name }}" "{{ job.repo_path | default(restic_repository_prefix ~ '/' ~ job.name) }}" {{ job.paths | map('quote') | join(' ') }}
+{% endfor %}
+
+# Run post-backup commands if defined
+{% if restic_post_backup_commands is defined %}
+{% for cmd in restic_post_backup_commands %}
+echo "[$(date -Iseconds)] Running post-backup: {{ cmd }}"
+{{ cmd }}
+{% endfor %}
+{% endif %}
+
+echo "[$(date -Iseconds)] All done!"
+
+# Report success to Gatus
+{% if restic_gatus_enabled | default(true) %}
+curl --fail --silent --show-error --connect-timeout 10 --max-time 30 -X POST \
+    -H "Authorization: Bearer {{ restic_gatus_token }}" \
+    "{{ restic_gatus_url }}/api/v1/endpoints/{{ restic_gatus_key }}/external?success=true" \
+    -o /dev/null
+{% endif %}

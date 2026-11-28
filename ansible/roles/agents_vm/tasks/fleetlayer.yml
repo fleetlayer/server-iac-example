@@ -1,0 +1,47 @@
+---
+# Fleetlayer (https://fleetlayer.ai): the release's binaries for the machine,
+# then a node per user (fleetlayer_node.yml), each linked to the control plane
+# in K3s. A node is the trust boundary: every process of a user can act as any
+# of that user's sessions, which is why each role is its own user with its own
+# node, and the access policy names nodes, never sessions.
+
+- name: Create the Fleetlayer directory
+  ansible.builtin.file:
+    path: '/opt/fleetlayer-{{ agents_vm_fleetlayer_version }}'
+    state: directory
+    mode: '0755'
+
+- name: Download Fleetlayer {{ agents_vm_fleetlayer_version }}
+  ansible.builtin.get_url:
+    url: >-
+      https://github.com/fleetlayer/fleetlayer/releases/download/{{ agents_vm_fleetlayer_version }}/fleetlayer-{{
+      agents_vm_fleetlayer_version }}-{{ ansible_architecture }}-unknown-linux-gnu.tar.gz
+    dest: '/opt/fleetlayer-{{ agents_vm_fleetlayer_version }}.tar.gz'
+    checksum: 'sha256:{{ agents_vm_fleetlayer_sha256[ansible_architecture] }}'
+    mode: '0644'
+
+# The release's skills/ stays beside the binaries: each node installs them into
+# its user's ~/.claude/skills, so the agents know what Fleetlayer gives them
+- name: Unpack Fleetlayer
+  ansible.builtin.unarchive:
+    src: '/opt/fleetlayer-{{ agents_vm_fleetlayer_version }}.tar.gz'
+    dest: '/opt/fleetlayer-{{ agents_vm_fleetlayer_version }}'
+    remote_src: true
+    extra_opts: [--strip-components=1]
+    creates: '/opt/fleetlayer-{{ agents_vm_fleetlayer_version }}/fleetlayer-node'
+
+- name: Put Fleetlayer's command, node and plugins on PATH
+  ansible.builtin.file:
+    src: '/opt/fleetlayer-{{ agents_vm_fleetlayer_version }}/{{ item }}'
+    dest: '/usr/local/bin/{{ item }}'
+    state: link
+    force: true
+  loop: [fleetlayer, fleetlayer-node, fleetlayer-herdr, fleetlayer-claude-code]
+  register: agents_vm_fleetlayer_links
+
+- name: Set up each user's Fleetlayer node
+  ansible.builtin.include_tasks: fleetlayer_node.yml
+  loop: '{{ agents_vm_users }}'
+  loop_control:
+    loop_var: fl_node
+    label: '{{ fl_node.node }}'

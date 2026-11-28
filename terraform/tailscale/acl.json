@@ -1,0 +1,76 @@
+{
+  "groups": {
+    "group:admins": ["you@example.com"],
+    "group:family": ["family-member@example.com"]
+  },
+  "tagOwners": {
+    "tag:infra": ["group:admins"],
+    "tag:agents": ["group:admins", "tag:infra"],
+    "tag:k8s-operator": ["group:admins", "tag:infra"],
+    "tag:k8s": ["tag:k8s-operator"]
+  },
+  "acls": [
+    {
+      "action": "accept",
+      "src": ["group:admins"],
+      "dst": ["*:*"]
+    },
+    {
+      "action": "accept",
+      "src": ["group:family"],
+      "dst": [
+        "10.0.0.0/24:443",
+        "10.0.0.0/24:80",
+        "10.0.30.0/24:443",
+        "10.0.30.0/24:80"
+      ]
+    },
+    {
+      "action": "accept",
+      "src": ["tag:infra"],
+      "dst": ["*:*"]
+    },
+    {
+      "action": "accept",
+      "src": ["tag:agents"],
+      "dst": ["tag:k8s:443"]
+    },
+    {
+      "action": "accept",
+      "src": ["autogroup:member"],
+      "dst": ["autogroup:self:*"]
+    },
+    {
+      "action": "accept",
+      "src": ["autogroup:shared"],
+      "dst": ["autogroup:internet:*"]
+    }
+  ],
+  "autoApprovers": {
+    "routes": {
+      "10.0.0.0/24": ["tag:infra"],
+      "10.0.30.0/24": ["tag:infra"]
+    },
+    "exitNode": ["tag:infra"]
+  },
+  "ssh": [
+    {
+      "action": "accept",
+      "src": ["group:admins"],
+      "dst": ["tag:agents"],
+      "users": ["you", "triage", "worker"]
+    },
+    {
+      "action": "check",
+      "src": ["group:admins"],
+      "dst": ["tag:infra"],
+      "users": ["autogroup:nonroot", "root"]
+    },
+    {
+      "action": "check",
+      "src": ["autogroup:member"],
+      "dst": ["autogroup:self"],
+      "users": ["autogroup:nonroot", "root"]
+    }
+  ]
+}

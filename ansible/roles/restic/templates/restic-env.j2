@@ -1,0 +1,6 @@
+# Restic environment variables for B2 backend
+export B2_ACCOUNT_ID={{ restic_b2_key_id | quote }}
+export B2_ACCOUNT_KEY={{ restic_b2_key | quote }}
+export RESTIC_PASSWORD={{ restic_password | quote }}
+# Cache directory (systemd may not set HOME properly)
+export RESTIC_CACHE_DIR="{{ restic_cache_dir | default('/root/.cache/restic') }}"

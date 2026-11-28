@@ -1,0 +1,23 @@
+---
+# The control plane's private port: node links (a WebSocket the node pings
+# every 30 s, well inside Traefik's idle timeouts), the read API and /healthz.
+# Home network and home tailnet only: *.home.example.com has no public DNS.
+# The public webhook port is behind Cloudflare instead (cloudflared.yaml).
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: fleetlayer
+  namespace: fleetlayer
+  annotations:
+    kubernetes.io/ingress.class: traefik
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`fleetlayer.home.example.com`)
+      kind: Rule
+      services:
+        - name: fleetlayer-main
+          port: 7600
+  tls:
+    secretName: home-example-com-tls

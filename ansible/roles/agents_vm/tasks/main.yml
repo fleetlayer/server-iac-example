@@ -1,0 +1,357 @@
+---
+# The agents VM: you log in as agents_vm_user; each agent role runs as its own
+# Unix user (tasks/agent_user.yml). Runbook: docs/services/agents-vm.md.
+
+- name: Set the timezone
+  community.general.timezone:
+    name: '{{ site.timezone }}'
+  tags: [timezone]
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name:
+      - build-essential
+      - ca-certificates
+      - curl
+      - dbus-user-session
+      - git
+      - jq
+      - qemu-guest-agent
+      - ripgrep
+      - unzip
+      - xz-utils
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# Proxmox reads the VM's IP and shuts it down cleanly through the agent
+- name: Start the QEMU guest agent
+  ansible.builtin.systemd:
+    name: qemu-guest-agent
+    state: started
+    enabled: true
+
+# --- Your login user ----------------------------------------------------------
+
+- name: Create the login user
+  ansible.builtin.user:
+    name: '{{ agents_vm_user }}'
+    shell: /bin/bash
+    create_home: true
+  register: agents_vm_user_result
+  tags: [always]
+
+- name: Remember the login user's uid
+  ansible.builtin.set_fact:
+    agents_vm_uid: '{{ agents_vm_user_result.uid }}'
+  tags: [always]
+
+# The agents' own users can't read it
+- name: Keep the login user's home private
+  ansible.builtin.file:
+    path: '{{ agents_vm_home }}'
+    state: directory
+    mode: '0700'
+
+# User services run with nobody logged in
+- name: Keep the login user's services running without a login
+  ansible.builtin.command: loginctl enable-linger {{ agents_vm_user }}
+  args:
+    creates: '/var/lib/systemd/linger/{{ agents_vm_user }}'
+
+# The user manager only gets its D-Bus socket from dbus-user-session, which
+# Debian's cloud image leaves out; a manager started before it was installed
+# needs a restart to pick it up
+- name: Check the login user's D-Bus socket
+  ansible.builtin.stat:
+    path: '/run/user/{{ agents_vm_uid }}/bus'
+  register: agents_vm_user_bus
+
+- name: Restart the login user's systemd instance
+  ansible.builtin.systemd:
+    name: 'user@{{ agents_vm_uid }}.service'
+    state: restarted
+  when: not agents_vm_user_bus.stat.exists
+
+- name: Wait for the login user's systemd instance
+  ansible.builtin.wait_for:
+    path: '/run/user/{{ agents_vm_uid }}/bus'
+    timeout: 60
+
+- name: Create the login user's directories
+  ansible.builtin.file:
+    path: '{{ agents_vm_home }}/{{ item }}'
+    state: directory
+    owner: '{{ agents_vm_user }}'
+    group: '{{ agents_vm_user }}'
+    mode: '0700'
+  loop:
+    - .claude
+    - .config
+    - .config/op
+    - .config/systemd
+    - .config/systemd/user
+    - .local
+    - .local/bin
+
+# --- Tailscale ----------------------------------------------------------------
+
+- name: Add Tailscale's signing key
+  ansible.builtin.get_url:
+    url: 'https://pkgs.tailscale.com/stable/debian/{{ ansible_distribution_release }}.noarmor.gpg'
+    dest: /usr/share/keyrings/tailscale-archive-keyring.gpg
+    mode: '0644'
+
+- name: Add Tailscale's repository
+  ansible.builtin.deb822_repository:
+    name: tailscale
+    types: [deb]
+    uris: https://pkgs.tailscale.com/stable/debian
+    signed_by: /usr/share/keyrings/tailscale-archive-keyring.gpg
+    suites: ['{{ ansible_distribution_release }}']
+    components: [main]
+
+- name: Install Tailscale
+  ansible.builtin.apt:
+    name: tailscale
+    state: present
+    update_cache: true
+
+- name: Start tailscaled
+  ansible.builtin.systemd:
+    name: tailscaled
+    state: started
+    enabled: true
+
+- name: Check Tailscale's state
+  ansible.builtin.command: tailscale status --json
+  register: agents_vm_tailscale_status
+  changed_when: false
+  failed_when: false
+
+# The OAuth client (terraform/tailscale/oauth_clients.tf) can only make keys for
+# tag:agents. An OAuth secret used as an auth key joins as a tagged device whose
+# key never expires. Tailscale SSH: the ACL lets group:admins in as the login
+# user and each agent user.
+- name: Join the tailnet
+  ansible.builtin.command:
+    argv:
+      - tailscale
+      - up
+      - '--auth-key={{ agents_vm_tailscale_oauth_client_secret }}?ephemeral=false&preauthorized=true'
+      - '--advertise-tags={{ agents_vm_tailscale_tags | join(",") }}'
+      - '--hostname={{ agents_vm_tailscale_hostname }}'
+      - --ssh
+  when: >-
+    agents_vm_tailscale_status.rc != 0 or
+    (agents_vm_tailscale_status.stdout | from_json).BackendState != "Running"
+  changed_when: true
+  no_log: true
+
+# --- Node ---------------------------------------------------------------------
+
+- name: Download Node {{ agents_vm_node_version }}
+  ansible.builtin.get_url:
+    url: 'https://nodejs.org/dist/v{{ agents_vm_node_version }}/node-v{{ agents_vm_node_version }}-linux-{{ agents_vm_node_arch }}.tar.xz'
+    dest: '/opt/node-v{{ agents_vm_node_version }}.tar.xz'
+    checksum: 'sha256:https://nodejs.org/dist/v{{ agents_vm_node_version }}/SHASUMS256.txt'
+    mode: '0644'
+
+- name: Create the Node directory
+  ansible.builtin.file:
+    path: '/opt/node-{{ agents_vm_node_version }}'
+    state: directory
+    mode: '0755'
+
+- name: Unpack Node
+  ansible.builtin.unarchive:
+    src: '/opt/node-v{{ agents_vm_node_version }}.tar.xz'
+    dest: '/opt/node-{{ agents_vm_node_version }}'
+    remote_src: true
+    extra_opts: [--strip-components=1]
+    creates: '/opt/node-{{ agents_vm_node_version }}/bin/node'
+
+- name: Put Node on PATH
+  ansible.builtin.file:
+    src: '/opt/node-{{ agents_vm_node_version }}/bin/{{ item }}'
+    dest: '/usr/local/bin/{{ item }}'
+    state: link
+    force: true
+  loop: [node, npm, npx]
+
+# --- Claude Code --------------------------------------------------------------
+
+- name: Install the Claude Code link checker
+  ansible.builtin.copy:
+    src: claude-ensure-install
+    dest: /usr/local/bin/claude-ensure-install
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install Claude Code for the login user, or put its link right
+  ansible.builtin.command: /usr/local/bin/claude-ensure-install
+  become: true
+  become_user: '{{ agents_vm_user }}'
+  register: agents_vm_claude_install_result
+  changed_when: agents_vm_claude_install_result.stdout != 'ok'
+
+- name: Put ~/.local/bin on the login user's PATH
+  ansible.builtin.lineinfile:
+    path: '{{ agents_vm_home }}/.bashrc'
+    line: 'export PATH="$HOME/.local/bin:$PATH"'
+    owner: '{{ agents_vm_user }}'
+    group: '{{ agents_vm_user }}'
+    mode: '0644'
+    create: true
+
+# --- 1Password ----------------------------------------------------------------
+
+# The agents vault's service account: the login user and the agents with
+# op_token read their own secrets from it, never the infrastructure vault
+- name: Install the agents vault's service account token for the login user
+  ansible.builtin.copy:
+    content: '{{ agents_vm_op_service_account_token }}'
+    dest: '{{ agents_vm_home }}/.config/op/service-account-token'
+    owner: '{{ agents_vm_user }}'
+    group: '{{ agents_vm_user }}'
+    mode: '0600'
+  no_log: true
+
+# --- The agents' own users ----------------------------------------------------
+
+- name: Configure each agent's own user
+  ansible.builtin.include_tasks: agent_user.yml
+  loop: '{{ agents_vm_agents }}'
+  loop_control:
+    loop_var: agent
+    label: '{{ agent.name }}'
+
+# --- Every user: herdr and a Fleetlayer node -----------------------------------
+
+- name: Read the users' homes and uids
+  ansible.builtin.getent:
+    database: passwd
+
+# The login user's node is `agents`, each agent user's `agents-<user>`: the
+# names the access policy matches (k3s/resources/fleetlayer-config/acl-configmap.yaml)
+- name: List the users and their node names
+  ansible.builtin.set_fact:
+    agents_vm_users: >-
+      {%- set out = [] -%}
+      {%- for u in [agents_vm_user] + (agents_vm_agents | map(attribute='name') | list) -%}
+      {%- set _ = out.append({'name': u, 'home': ansible_facts.getent_passwd[u][4],
+            'uid': ansible_facts.getent_passwd[u][1],
+            'node': agents_vm_fleetlayer_node_prefix if u == agents_vm_user
+                    else agents_vm_fleetlayer_node_prefix ~ '-' ~ u}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Install herdr
+  ansible.builtin.include_tasks: herdr.yml
+
+- name: Run each user's herdr server
+  ansible.builtin.include_tasks: herdr.yml
+  loop: '{{ agents_vm_users }}'
+  loop_control:
+    loop_var: hu
+    label: '{{ hu.name }}'
+
+- name: Set up Fleetlayer
+  ansible.builtin.include_tasks: fleetlayer.yml
+  when: agents_vm_fleetlayer_enabled
+
+# --- Monitoring ---------------------------------------------------------------
+
+# Node exporter: disk, memory and the system units' state for Prometheus
+# (k3s/resources/monitoring/agents-vm-alerts.yaml). Firewall port 9100 so only
+# the K3s node can reach it.
+- name: Install node exporter
+  ansible.builtin.apt:
+    name: prometheus-node-exporter
+    state: present
+    install_recommends: false
+
+- name: Turn on node exporter's systemd collector
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (ansible/roles/agents_vm)
+      ARGS="--web.listen-address=:{{ agents_vm_node_exporter_port }} \
+        --collector.systemd --collector.systemd.enable-restarts-metrics \
+        --collector.textfile.directory=/var/lib/prometheus/node-exporter"
+    dest: /etc/default/prometheus-node-exporter
+    owner: root
+    group: root
+    mode: '0644'
+  register: agents_vm_node_exporter_args
+
+- name: Run node exporter
+  ansible.builtin.systemd:
+    name: prometheus-node-exporter.service
+    enabled: true
+    state: "{{ 'restarted' if agents_vm_node_exporter_args.changed else 'started' }}"
+
+- name: Install the user units' report
+  ansible.builtin.template:
+    src: agents-vm-user-units-metrics.j2
+    dest: /usr/local/sbin/agents-vm-user-units-metrics
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install the user units' report timer
+  ansible.builtin.copy:
+    content: '{{ item.content }}'
+    dest: '/etc/systemd/system/{{ item.name }}'
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - name: agents-vm-user-units-metrics.service
+      content: |
+        # Managed by Ansible (ansible/roles/agents_vm)
+        [Unit]
+        Description=Report the users' systemd units to node exporter
+
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/agents-vm-user-units-metrics
+    - name: agents-vm-user-units-metrics.timer
+      content: |
+        # Managed by Ansible (ansible/roles/agents_vm)
+        [Unit]
+        Description=Report the users' systemd units to node exporter every minute
+
+        [Timer]
+        OnBootSec=1min
+        OnUnitActiveSec=1min
+        AccuracySec=5s
+
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: '{{ item.name }}'
+
+- name: Run the user units' report every minute
+  ansible.builtin.systemd:
+    name: agents-vm-user-units-metrics.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Report the user units now
+  ansible.builtin.systemd:
+    name: agents-vm-user-units-metrics.service
+    state: started
+  changed_when: false
+
+- name: Check node exporter reports the system and user units
+  ansible.builtin.uri:
+    url: 'http://127.0.0.1:{{ agents_vm_node_exporter_port }}/metrics'
+    return_content: true
+  register: agents_vm_node_exporter_metrics
+  until: >-
+    'node_systemd_unit_state' in agents_vm_node_exporter_metrics.content
+    and 'agents_vm_user_units_last_run_seconds' in agents_vm_node_exporter_metrics.content
+  retries: 10
+  delay: 2

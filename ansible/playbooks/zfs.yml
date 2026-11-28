@@ -1,0 +1,36 @@
+---
+# ZFS datasets on the Proxmox host. Datasets and properties only: containers
+# and their bind mounts belong in Terraform (terraform/proxmox/*.tf).
+# Run with: ./scripts/ansible/zfs.sh
+#
+# Assumes two pools: rpool (fast, the Proxmox install) and tank (bulk storage).
+# Rename or merge them to match your machine.
+- name: Manage ZFS datasets
+  hosts: proxmox_hosts
+  become: true
+  vars:
+    zfs_datasets:
+      # K3s state, container images and persistent volumes
+      # (terraform/proxmox/k3s-cluster.tf bind-mounts these)
+      - name: rpool/k3s
+        properties: { compression: lz4, atime: 'off', recordsize: 128k, mountpoint: /mnt/rpool/k3s }
+      - name: rpool/k3s/config
+        properties: { compression: lz4, mountpoint: /mnt/rpool/k3s/config }
+      - name: rpool/k3s/storage
+        properties: { compression: lz4, recordsize: 1M, mountpoint: /mnt/rpool/k3s/storage }
+      - name: rpool/k3s/containerd
+        properties: { compression: lz4, recordsize: 128k, mountpoint: /mnt/rpool/k3s/containerd }
+      # Backup staging, shipped to B2 by restic (playbooks/backups.yml)
+      - name: tank/backups
+        properties: { compression: lz4, atime: 'off', mountpoint: /mnt/tank/backups }
+      - name: tank/backups/backblaze
+        properties: { compression: lz4, mountpoint: /mnt/tank/backups/backblaze }
+  tasks:
+    - name: Create ZFS datasets
+      community.general.zfs:
+        name: '{{ item.name }}'
+        state: present
+        extra_zfs_properties: '{{ item.properties }}'
+      loop: '{{ zfs_datasets }}'
+      loop_control:
+        label: '{{ item.name }}'

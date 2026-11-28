@@ -1,0 +1,63 @@
+#!/bin/bash
+# Managed by Ansible (ansible/roles/agents_vm). Node exporter's systemd
+# collector sees only system units; the users' own (agents_vm_owner_user_units
+# and each agent's user_units) are reported here through its textfile collector.
+# Alerts: k3s/resources/monitoring/agents-vm-alerts.yaml.
+set -euo pipefail
+
+OUT=/var/lib/prometheus/node-exporter/agents_vm_user_units.prom
+tmp=$(mktemp "$OUT.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+
+user_systemctl() {
+  local user=$1
+  shift
+  runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$(id -u "$user")" systemctl --user "$@"
+}
+
+report() {
+  local user=$1
+  shift
+  if [ ! -S "/run/user/$(id -u "$user")/bus" ]; then
+    echo "agents_vm_user_manager_up{user=\"$user\"} 0"
+    return
+  fi
+  echo "agents_vm_user_manager_up{user=\"$user\"} 1"
+  # One block per unit; systemctl prints the properties in its own order.
+  user_systemctl "$user" show -p Id,ActiveState,NRestarts "$@" | awk -v user="$user" '
+    /^Id=/ { id = substr($0, 4) }
+    /^ActiveState=/ { state = substr($0, 13) }
+    /^NRestarts=/ { restarts = substr($0, 11) }
+    /^$/ { flush() }
+    END { flush() }
+    function flush() {
+      if (id == "") return
+      printf "agents_vm_user_unit_active{user=\"%s\",unit=\"%s\"} %d\n", user, id, (state == "active")
+      printf "agents_vm_user_unit_restarts_total{user=\"%s\",unit=\"%s\"} %d\n", user, id, restarts + 0
+      id = ""; state = ""; restarts = 0
+    }'
+  echo "agents_vm_user_units_failed{user=\"$user\"} $(user_systemctl "$user" list-units --state=failed --no-legend --plain | grep -c . || true)"
+}
+
+{
+  echo '# HELP agents_vm_user_manager_up 1 when the user'"'"'s systemd manager answers'
+  echo '# TYPE agents_vm_user_manager_up gauge'
+  echo '# HELP agents_vm_user_unit_active 1 when a user unit that should run is active'
+  echo '# TYPE agents_vm_user_unit_active gauge'
+  echo '# HELP agents_vm_user_unit_restarts_total Times systemd has restarted the user unit'
+  echo '# TYPE agents_vm_user_unit_restarts_total counter'
+  echo '# HELP agents_vm_user_units_failed User units in the failed state'
+  echo '# TYPE agents_vm_user_units_failed gauge'
+  report {{ agents_vm_user }}{% for unit in agents_vm_owner_user_units + agents_vm_standard_user_units %} {{ unit }}.service{% endfor %}
+
+{% for agent in agents_vm_agents %}
+  report {{ agent.name }}{% for unit in agent.user_units + agents_vm_standard_user_units %} {{ unit }}.service{% endfor %}
+
+{% endfor %}
+  echo '# HELP agents_vm_user_units_last_run_seconds When this report last ran'
+  echo '# TYPE agents_vm_user_units_last_run_seconds gauge'
+  echo "agents_vm_user_units_last_run_seconds $(date +%s)"
+} > "$tmp"
+chmod 0644 "$tmp"
+mv "$tmp" "$OUT"
+trap - EXIT

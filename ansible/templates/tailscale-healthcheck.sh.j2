@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+status_json="$(tailscale status --json)"
+
+if ! jq -e '
+  .BackendState == "Running" and
+  (.AuthURL // "") == "" and
+  (.Health | length) == 0 and
+  ((.CurrentTailnet.Name // "") != "") and
+  ((.TailscaleIPs // []) | length > 0) and
+  ((.Self.Online // false) == true)
+' >/dev/null <<<"$status_json"; then
+  logger -t tailscale-healthcheck "Tailscale unhealthy: $(jq -c '{BackendState, AuthURL, Health, CurrentTailnet, TailscaleIPs, Self: {Online, HostName, DNSName}}' <<<"$status_json")"
+  exit 1
+fi
+
+curl -fsS --max-time 10 -X POST \
+  -H "Authorization: Bearer {{ tailscale_healthcheck_token | default('tailscale-health') }}" \
+  "{{ gatus_url }}/api/v1/endpoints/Cron-Jobs_Tailscale-Health/external?success=true" \
+  -o /dev/null
+
+logger -t tailscale-healthcheck "Reported healthy Tailscale status to Gatus"

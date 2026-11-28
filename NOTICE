@@ -1,0 +1,8 @@
+server-iac-example
+Copyright 2026 The server-iac-example authors
+
+This product includes software developed as part of a private home lab
+infrastructure repository and released under the Apache License, Version 2.0.
+
+Helm charts, container images and tools referenced by this repository are
+fetched at deploy time and are covered by their own licenses.

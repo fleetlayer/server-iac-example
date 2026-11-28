@@ -1,0 +1,122 @@
+---
+- name: Install and Configure Prometheus PVE Exporter on Proxmox Host
+  hosts: proxmox_hosts
+  become: true
+  vars:
+    pve_exporter_user: pve_exporter
+    pve_exporter_group: pve_exporter
+    pve_exporter_port: 9221
+    pve_exporter_config_dir: /etc/pve_exporter
+    pve_exporter_venv: /opt/pve_exporter
+    # A read-only API token (PVEAuditor) for prometheus@pve; its value comes
+    # from secrets/common.yml (pve_exporter_token_value)
+    pve_api_user: prometheus@pve
+    pve_api_token_name: pve-exporter
+    pve_api_token_value: '{{ pve_exporter_token_value }}'
+
+  tasks:
+    - name: Ensure Python 3 and pip are installed
+      ansible.builtin.apt:
+        name:
+          - python3
+          - python3-pip
+          - python3-venv
+          - python3-full
+        state: present
+        update_cache: true
+
+    - name: Create pve_exporter system group
+      ansible.builtin.group:
+        name: '{{ pve_exporter_group }}'
+        system: true
+        state: present
+
+    - name: Create pve_exporter system user
+      ansible.builtin.user:
+        name: '{{ pve_exporter_user }}'
+        group: '{{ pve_exporter_group }}'
+        system: true
+        shell: /usr/sbin/nologin
+        create_home: false
+        state: present
+
+    - name: Create config directory
+      ansible.builtin.file:
+        path: '{{ pve_exporter_config_dir }}'
+        state: directory
+        owner: '{{ pve_exporter_user }}'
+        group: '{{ pve_exporter_group }}'
+        mode: '0750'
+
+    - name: Create virtual environment for pve_exporter
+      ansible.builtin.command:
+        cmd: python3 -m venv {{ pve_exporter_venv }}
+        creates: '{{ pve_exporter_venv }}/bin/activate'
+
+    - name: Install prometheus-pve-exporter in venv
+      ansible.builtin.pip:
+        name: prometheus-pve-exporter
+        state: present
+        virtualenv: '{{ pve_exporter_venv }}'
+
+    - name: Set ownership of venv directory
+      ansible.builtin.file:
+        path: '{{ pve_exporter_venv }}'
+        owner: '{{ pve_exporter_user }}'
+        group: '{{ pve_exporter_group }}'
+        recurse: true
+
+    - name: Create PVE exporter configuration
+      ansible.builtin.copy:
+        dest: '{{ pve_exporter_config_dir }}/pve.yml'
+        owner: '{{ pve_exporter_user }}'
+        group: '{{ pve_exporter_group }}'
+        mode: '0640'
+        content: |
+          default:
+            user: {{ pve_api_user }}
+            token_name: {{ pve_api_token_name }}
+            token_value: {{ pve_api_token_value }}
+            verify_ssl: false
+      notify: Restart pve_exporter
+
+    - name: Create systemd service for pve_exporter
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/pve_exporter.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Prometheus PVE Exporter
+          Wants=network-online.target
+          After=network-online.target
+
+          [Service]
+          Type=simple
+          User={{ pve_exporter_user }}
+          Group={{ pve_exporter_group }}
+          ExecStart={{ pve_exporter_venv }}/bin/pve_exporter --config.file {{ pve_exporter_config_dir }}/pve.yml --web.listen-address :{{ pve_exporter_port }}
+          Restart=always
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target
+      notify:
+        - Reload systemd
+        - Restart pve_exporter
+
+    - name: Enable and start pve_exporter service
+      ansible.builtin.systemd:
+        name: pve_exporter
+        state: started
+        enabled: true
+        daemon_reload: true
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Restart pve_exporter
+      ansible.builtin.systemd:
+        name: pve_exporter
+        state: restarted

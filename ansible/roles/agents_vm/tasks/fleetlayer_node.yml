@@ -1,0 +1,135 @@
+---
+# One user's Fleetlayer node. fl_node: name (the Unix user), home, uid, node
+# (its node name). Its token is the 1Password item fleetlayer-node-<node>
+# (scripts/setup/fleetlayer-node-enrol.sh). Its key, which the control plane
+# pins on first contact, is saved as fleetlayer-node-<node>-key, so a rebuilt
+# VM keeps the node's identity (and anything sealed to it stays readable).
+
+- name: Read the node's token, {{ fl_node.node }}
+  ansible.builtin.command: op read "op://{{ site.onepassword.vault }}/fleetlayer-node-{{ fl_node.node }}/password"
+  delegate_to: localhost
+  become: false
+  register: agents_vm_fl_token
+  changed_when: false
+  no_log: true
+
+- name: Read the node's saved key, {{ fl_node.node }}
+  ansible.builtin.command: op read "op://{{ site.onepassword.vault }}/fleetlayer-node-{{ fl_node.node }}-key/key"
+  delegate_to: localhost
+  become: false
+  register: agents_vm_fl_key
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Create the node's config directory, {{ fl_node.node }}
+  ansible.builtin.file:
+    path: '{{ fl_node.home }}/.config/fleetlayer'
+    state: directory
+    owner: '{{ fl_node.name }}'
+    group: '{{ fl_node.name }}'
+    mode: '0700'
+
+- name: Install the node's tokens, {{ fl_node.node }}
+  ansible.builtin.copy:
+    content: "{{ item.value | trim }}\n"
+    dest: '{{ fl_node.home }}/.config/fleetlayer/{{ item.file }}'
+    owner: '{{ fl_node.name }}'
+    group: '{{ fl_node.name }}'
+    mode: '0600'
+  loop:
+    - file: node-token
+      value: '{{ agents_vm_fl_token.stdout }}'
+    # Gatus external endpoints take a bearer token of their own (k3s/apps/gatus/values.yaml)
+    - file: heartbeat-token
+      value: 'fleetlayer-{{ fl_node.node }}'
+  loop_control:
+    label: '{{ item.file }}'
+  no_log: true
+  register: agents_vm_fl_tokens
+
+# The node makes a key only when this file is missing
+- name: Install the node's saved key, {{ fl_node.node }}
+  ansible.builtin.copy:
+    content: "{{ agents_vm_fl_key.stdout | trim }}\n"
+    dest: '{{ fl_node.home }}/.config/fleetlayer/node-key'
+    owner: '{{ fl_node.name }}'
+    group: '{{ fl_node.name }}'
+    mode: '0600'
+  no_log: true
+  register: agents_vm_fl_key_file
+  when: agents_vm_fl_key.rc == 0
+
+- name: Install the node's config and user service, {{ fl_node.node }}
+  ansible.builtin.template:
+    src: '{{ item.src }}'
+    dest: '{{ fl_node.home }}/{{ item.dest }}'
+    owner: '{{ fl_node.name }}'
+    group: '{{ fl_node.name }}'
+    mode: '{{ item.mode }}'
+  loop:
+    - { src: fleetlayer-node.yaml.j2, dest: .config/fleetlayer/node.yaml, mode: '0600' }
+    - { src: fleetlayer-node.service.j2, dest: .config/systemd/user/fleetlayer-node.service, mode: '0644' }
+  loop_control:
+    label: '{{ item.dest }}'
+  register: agents_vm_fl_files
+
+- name: Start the node, {{ fl_node.node }}
+  ansible.builtin.systemd:
+    name: fleetlayer-node.service
+    scope: user
+    enabled: true
+    daemon_reload: true
+    state: >-
+      {{ 'restarted' if (agents_vm_fleetlayer_links.changed or agents_vm_fl_tokens.changed or agents_vm_fl_files.changed
+      or (agents_vm_fl_key_file.changed | default(false))) else 'started' }}
+  become: true
+  become_user: '{{ fl_node.name }}'
+  environment:
+    XDG_RUNTIME_DIR: '/run/user/{{ fl_node.uid }}'
+
+# A new node: keep the key it made, so a rebuild keeps the pinned identity
+- name: Save the node's first key in 1Password, {{ fl_node.node }}
+  when: agents_vm_fl_key.rc != 0
+  block:
+    - name: Wait for the node's key, {{ fl_node.node }}
+      ansible.builtin.wait_for:
+        path: '{{ fl_node.home }}/.config/fleetlayer/node-key'
+        timeout: 60
+
+    - name: Read the node's key, {{ fl_node.node }}
+      ansible.builtin.slurp:
+        src: '{{ fl_node.home }}/.config/fleetlayer/node-key'
+      register: agents_vm_fl_new_key
+      no_log: true
+
+    - name: Save the node's key, {{ fl_node.node }}
+      ansible.builtin.command:
+        argv:
+          - op
+          - item
+          - create
+          - --vault
+          - '{{ site.onepassword.vault }}'
+          - --category
+          - Secure Note
+          - --title
+          - 'fleetlayer-node-{{ fl_node.node }}-key'
+          - 'key[password]={{ agents_vm_fl_new_key.content | b64decode | trim }}'
+      delegate_to: localhost
+      become: false
+      changed_when: true
+      no_log: true
+
+# Linked: the node's status says so within a few seconds of starting
+- name: Check the node linked to the control plane, {{ fl_node.node }}
+  ansible.builtin.command: fleetlayer status
+  become: true
+  become_user: '{{ fl_node.name }}'
+  environment:
+    XDG_RUNTIME_DIR: '/run/user/{{ fl_node.uid }}'
+  register: agents_vm_fl_status
+  until: agents_vm_fl_status.rc == 0 and ', linked to the control plane' in agents_vm_fl_status.stdout
+  retries: 15
+  delay: 2
+  changed_when: false

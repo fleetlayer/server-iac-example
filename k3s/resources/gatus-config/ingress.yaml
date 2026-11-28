@@ -1,0 +1,39 @@
+---
+# Redirect middleware for gatus -> status
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: gatus-redirect
+  namespace: traefik
+spec:
+  redirectRegex:
+    regex: "^https://gatus\\.home\\.example\\.com(.*)"
+    replacement: 'https://status.home.example.com${1}'
+    permanent: true
+---
+# IngressRoute in traefik namespace to access TLS secret
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: gatus
+  namespace: traefik
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`status.home.example.com`)
+      kind: Rule
+      services:
+        - name: gatus
+          namespace: gatus
+          port: 80
+    - match: Host(`gatus.home.example.com`)
+      kind: Rule
+      middlewares:
+        - name: gatus-redirect
+      services:
+        - name: gatus
+          namespace: gatus
+          port: 80
+  tls:
+    secretName: home-example-com-tls

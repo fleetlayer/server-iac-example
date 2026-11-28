@@ -1,0 +1,21 @@
+# Reflector - automatic secret/configmap mirroring across namespaces
+# https://github.com/emberstack/kubernetes-reflector
+
+reflector:
+  # Resource limits
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
+
+  # Watch these resource types
+  configuration:
+    # Enable secret reflection
+    secrets:
+      enabled: true
+    # Enable configmap reflection
+    configMaps:
+      enabled: true

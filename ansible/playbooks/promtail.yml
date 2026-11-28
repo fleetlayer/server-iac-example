@@ -1,0 +1,46 @@
+---
+# Deploy Promtail to all infrastructure hosts
+# Run with: ./scripts/ansible/promtail.sh
+
+- name: Deploy Promtail to Proxmox host
+  hosts: proxmox_hosts
+  become: true
+  vars:
+    promtail_extra_scrape_configs: |
+      - job_name: pve-cluster
+        static_configs:
+          - targets:
+              - localhost
+            labels:
+              job: pve-cluster
+              host: {{ inventory_hostname }}
+              __path__: /var/log/pve-cluster/*.log
+      - job_name: pve
+        static_configs:
+          - targets:
+              - localhost
+            labels:
+              job: pve
+              host: {{ inventory_hostname }}
+              __path__: /var/log/pve/*.log
+      - job_name: pveproxy
+        static_configs:
+          - targets:
+              - localhost
+            labels:
+              job: pveproxy
+              host: {{ inventory_hostname }}
+              __path__: /var/log/pveproxy/*.log
+    # Drop noisy journal lines by regex, e.g. a kernel notice on every Docker
+    # overlay mount on ZFS
+    promtail_journal_drop_expressions:
+      - 'overlayfs: fs on .* does not support file handles, falling back to xino=off'
+  roles:
+    - promtail
+
+- name: Deploy Promtail to the agents VM and the example LXC
+  hosts: agents:tailscale_exit_node
+  become: true
+  # The system journal (scraped by default); agent users' own services log to it too
+  roles:
+    - promtail

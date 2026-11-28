@@ -1,0 +1,14 @@
+---
+# The control plane's SQLite database (/data/control.db), shared with the
+# backup CronJob
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fleetlayer-data
+  namespace: fleetlayer
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 2Gi

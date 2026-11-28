@@ -1,0 +1,67 @@
+---
+# Centralised restic backup on the Proxmox host: services stage their backups
+# under restic_backblaze_root (K3s CronJobs write there through a hostPath, other
+# hosts rsync), and restic ships each job to its own repository in B2
+# (terraform/backblaze). Run with: ./scripts/ansible/backups.sh
+
+- name: Deploy centralised restic backup on the Proxmox host
+  hosts: proxmox_hosts
+  become: true
+  vars:
+    restic_backblaze_root: /mnt/tank/backups/backblaze
+    # Hourly incremental backups; systemd adds up to 30 minutes of jitter.
+    restic_backup_schedule: '*-*-* *:05:00'
+    restic_initialize_repositories: true
+    restic_timer_enabled: true
+    restic_repository_prefix: pve
+    restic_jobs:
+      - name: fleetlayer
+        repo_path: pve/fleetlayer
+        paths:
+          - /mnt/tank/backups/backblaze/fleetlayer
+      # A ZFS dataset backed up in place
+      - name: k3s-storage
+        repo_path: pve/k3s-storage
+        paths:
+          - /mnt/rpool/k3s/storage
+    restic_exclude_patterns:
+      - '*.tmp'
+      - '*.part'
+      - '*.log'
+      # Build output and dependencies
+      - node_modules
+      - .next
+      - .turbo
+      - .cache
+      - target
+      - .venv
+      - __pycache__
+  pre_tasks:
+    - name: Ensure the staging tree exists for rsync targets
+      ansible.builtin.file:
+        path: '{{ item }}'
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop:
+        - '{{ restic_backblaze_root }}'
+
+    # The Fleetlayer backup CronJob (K3s hostPath) writes here as uid 65532, the
+    # control plane's distroless nonroot user
+    - name: Ensure the fleetlayer staging directory is writable by its backup job
+      ansible.builtin.file:
+        path: '{{ restic_backblaze_root }}/fleetlayer'
+        state: directory
+        owner: '65532'
+        group: '65532'
+        mode: '0700'
+  roles:
+    - restic
+  post_tasks:
+    - name: Start a requested backup
+      ansible.builtin.systemd:
+        name: restic-backup.service
+        state: started
+        no_block: true
+      when: restic_run_now | default(false) | bool

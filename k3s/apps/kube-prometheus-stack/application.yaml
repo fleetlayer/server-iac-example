@@ -1,0 +1,11 @@
+---
+name: kube-prometheus-stack
+namespace: monitoring
+repoURL: https://prometheus-community.github.io/helm-charts
+chart: kube-prometheus-stack
+version: 77.12.0
+values: values.yaml
+syncWave: 1
+# Large CRDs are handled by ServerSideApply (set for all helm apps in the
+# ApplicationSet). Do not add Replace=true: with it, the chart's admission
+# webhook hook RBAC (PreSync+PostSync) fails every sync with "already exists".

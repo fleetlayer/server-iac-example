@@ -1,0 +1,31 @@
+// Managed by Ansible (security_updates role).
+// Only the distribution security pocket is upgraded automatically; regular
+// updates and point releases still go through ansible/playbooks/upgrade.yml.
+#clear Unattended-Upgrade::Allowed-Origins;
+#clear Unattended-Upgrade::Origins-Pattern;
+Unattended-Upgrade::Origins-Pattern {
+{% if ansible_distribution == 'Ubuntu' %}
+      "origin=Ubuntu,archive=${distro_codename}-security,label=Ubuntu";
+      "origin=UbuntuESMApps,archive=${distro_codename}-apps-security";
+      "origin=UbuntuESM,archive=${distro_codename}-infra-security";
+{% else %}
+      "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+      "origin=Debian,codename=${distro_codename},label=Debian-Security";
+      // Raspberry Pi OS (Raspbian) has no separate security archive: Debian
+      // security fixes are rebuilt into the release archive itself, and the
+      // kernel and firmware come from the Foundation's archive. Without these
+      // the Pi matched no origin and never received an update. They match
+      // nothing on Debian hosts.
+      "origin=Raspbian,codename=${distro_codename},label=Raspbian";
+      "origin=Raspberry Pi Foundation,codename=${distro_codename},label=Raspberry Pi Foundation";
+{% endif %}
+};
+// Keep locally modified config files on upgrade instead of prompting. Without
+// this, unattended-upgrades skips any package with a conffile prompt.
+Dpkg::Options {
+      "--force-confdef";
+      "--force-confold";
+};
+Unattended-Upgrade::Automatic-Reboot "false";
+Unattended-Upgrade::Remove-Unused-Dependencies "false";
+Unattended-Upgrade::SyslogEnable "true";

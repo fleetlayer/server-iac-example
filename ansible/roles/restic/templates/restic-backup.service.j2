@@ -1,0 +1,20 @@
+[Unit]
+Description=Restic Backup Service ({{ restic_service_name }})
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{ restic_install_dir }}/backup.sh
+# A stalled run would otherwise block every later run (restic_run_timeout)
+TimeoutStartSec={{ restic_run_timeout }}
+Nice=19
+IOSchedulingClass=idle
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier={{ restic_service_name }}
+
+[Install]
+WantedBy=multi-user.target

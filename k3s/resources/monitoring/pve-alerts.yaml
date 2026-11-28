@@ -1,0 +1,137 @@
+---
+# Proxmox alert rules: pve-exporter (ansible/playbooks/pve_exporter.yml) for
+# guests, node_exporter on the host (ansible/playbooks/prometheus_node_exporter.yml)
+# for the host itself.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: pve-container-alerts
+  namespace: monitoring
+  labels:
+    app: pve-exporter
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: pve-disk
+      rules:
+        - alert: PVEDiskSpaceWarning
+          expr: (pve_disk_usage_bytes / pve_disk_size_bytes) * 100 > 80
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Disk space warning on {{ $labels.id }}
+            description: 'Container {{ $labels.id }} disk usage is {{ printf "%.1f" $value }}% (threshold: 80%)'
+        - alert: PVEDiskSpaceCritical
+          expr: (pve_disk_usage_bytes / pve_disk_size_bytes) * 100 > 95
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: Disk space critical on {{ $labels.id }}
+            description: 'Container {{ $labels.id }} disk usage is {{ printf "%.1f" $value }}% (threshold: 95%)'
+    - name: pve-memory
+      rules:
+        # Proxmox's memory figure is wrong for some guests: the node's counts the ZFS ARC (a cache that shrinks
+        # under pressure) as used, and a VM's balloon reports MemFree, so its page cache counts as used. Those are
+        # checked by what's actually available instead (pve-host-memory below, AgentsVMMemoryLow in
+        # agents-vm-alerts.yaml). Add any guest that fills its memory on purpose to the exclusion.
+        - alert: PVEMemoryWarning
+          expr: (pve_memory_usage_bytes{id!~"node/pve|qemu/120"} / pve_memory_size_bytes) * 100 > 80
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Memory warning on {{ $labels.id }}
+            description: 'Container {{ $labels.id }} memory usage is {{ printf "%.1f" $value }}% (threshold: 80%)'
+        - alert: PVEMemoryCritical
+          expr: (pve_memory_usage_bytes{id!~"node/pve|qemu/120"} / pve_memory_size_bytes) * 100 > 95
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: Memory critical on {{ $labels.id }}
+            description: 'Container {{ $labels.id }} memory usage is {{ printf "%.1f" $value }}% (threshold: 95%)'
+    - name: pve-host-memory
+      rules:
+        # Available memory plus the ARC above its minimum, from node_exporter on the host (job proxmox-host)
+        - alert: PVEHostMemoryCritical
+          expr: >-
+            100 * (node_memory_MemAvailable_bytes{instance="proxmox"} + node_zfs_arc_size{instance="proxmox"}
+            - node_zfs_arc_c_min{instance="proxmox"}) / node_memory_MemTotal_bytes{instance="proxmox"} < 3
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: The Proxmox host pve is almost out of memory
+            description: '{{ printf "%.1f" $value }}% of pve''s memory is available, counting the ZFS ARC above its minimum (threshold: 3% for 5 minutes)'
+        # Thrashing: every task stalled waiting for memory (PSI "full"), which page fault counts can't tell from
+        # a build loading its binaries
+        - alert: PVEHostMemoryPressure
+          expr: rate(node_pressure_memory_stalled_seconds_total{instance="proxmox"}[5m]) > 0.05
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: The Proxmox host pve is thrashing for memory
+            description: 'All tasks on pve were stalled waiting for memory {{ $value | humanizePercentage }} of the time over 5 minutes (threshold: 5%)'
+    - name: pve-cpu
+      rules:
+        # For a stuck process in a small guest (an orphaned process pinning a container's cores). Exclude guests
+        # that are meant to run flat out (CI runners, build boxes).
+        - alert: PVECPUSustainedHigh
+          expr: pve_cpu_usage_ratio{id!~"node/pve"} * 100 > 90
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Sustained high CPU on {{ $labels.id }}
+            description: 'Container {{ $labels.id }} CPU usage has been above 90% for 5 minutes (current: {{ printf "%.1f" $value }}%)'
+        # The chip/sensor labels match an AMD CPU's Tctl (k10temp); adjust them for your hardware.
+        - alert: PVECPUOverheating
+          expr: node_hwmon_temp_celsius{job="proxmox-host",chip="pci0000:00_0000:00:18_3",sensor="temp1"} >= 95
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: pve's CPU has been at 95 °C or more for 10 minutes
+            description: 'Tctl is {{ printf "%.0f" $value }} °C. Check the cooler, the BIOS power settings and what is loading it'
+    - name: pve-zfs
+      rules:
+        # zfs_pool_healthy comes from the textfile collector on the Proxmox host
+        # (ansible/playbooks/prometheus_node_exporter.yml).
+        - alert: ZFSPoolUnhealthy
+          expr: zfs_pool_healthy == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: ZFS pool {{ $labels.pool }} is not healthy
+            description: 'zpool status -x reports a problem with pool {{ $labels.pool }} (degraded, faulted or an UNAVAIL vdev). Run: zpool status -v {{ $labels.pool }}'
+        - alert: ZFSPoolHealthMetricMissing
+          expr: absent(zfs_pool_healthy{pool="tank"}) or absent(zfs_pool_healthy{pool="rpool"})
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: ZFS pool health metric is missing
+            description: The Proxmox host's ZFS textfile exporter is not reporting zfs_pool_healthy; pool problems would go unnoticed.
+    - name: pve-availability
+      rules:
+        # Exclude any container you keep stopped on purpose, e.g. id!="lxc/115".
+        - alert: PVEContainerDown
+          expr: pve_up{id=~"lxc/.*"} == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: Container {{ $labels.id }} is down
+            description: PVE container {{ $labels.id }} has been down for more than 1 minute
+        - alert: PVEContainerUnreachable
+          expr: absent(pve_up{id=~"lxc/.*"}) or (changes(pve_up{id=~"lxc/.*"}[5m]) > 2)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Container metrics unstable
+            description: PVE container metrics are missing or flapping

@@ -1,0 +1,33 @@
+# Disable FRR mode for LXC compatibility
+# FRR has issues with veth interfaces in LXC containers
+# Use native layer-2 mode instead
+frrk8s:
+  enabled: false
+
+# Native speaker configuration
+speaker:
+  frr:
+    enabled: false
+  # The speaker announces LoadBalancer IPs via L2 ARP. With no resource
+  # requests it runs as BestEffort QoS and can be OOMKilled under node memory
+  # pressure, which drops the LB IP announcement and resets connections.
+  # requests == limits on BOTH cpu and memory => Guaranteed QoS (never an
+  # OOM/eviction target under node memory pressure).
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
+
+# The controller allocates IPs and also flapped (leader-election/cert restarts)
+# without resources. Give it Guaranteed QoS too.
+controller:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi

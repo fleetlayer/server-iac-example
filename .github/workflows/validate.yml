@@ -1,0 +1,49 @@
+---
+name: Validate Config
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+jobs:
+  validate-and-format:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # No secret ever belongs in this repository (AGENTS.md). Known false
+      # positives (variable names that look like keys) are in .gitleaksignore.
+      - name: Scan for secrets
+        run: |
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar -xz gitleaks
+          ./gitleaks detect --no-git --source . --redact --no-banner -v
+          rm gitleaks
+
+      - name: Setup validation tools
+        run: ./scripts/setup/dev.sh
+
+      - name: Install Node.js dependencies
+        run: |
+          corepack enable
+          pnpm install
+
+      - name: Check formatting
+        run: ./scripts/validate/format.sh --check
+
+      - name: Validate Terraform
+        run: ./scripts/validate/terraform.sh
+
+      - name: Validate Ansible
+        run: ./scripts/validate/ansible.sh
+
+      - name: Validate Shell scripts
+        run: ./scripts/validate/shellcheck.sh
+
+      - name: Validate GitHub Actions
+        run: ./scripts/validate/github_actions.sh
+
+      - name: Validate K3S config and Helm charts
+        run: ./scripts/validate/k3s.sh

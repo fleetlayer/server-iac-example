@@ -1,0 +1,36 @@
+---
+# Gatus checks and heartbeats (k3s/apps/gatus/values.yaml) alert through Alertmanager, so they reach Matrix
+# #infrastructure-alerts like every other alert (alertmanager-matrix). Gatus has no alerting provider of its own
+# here: its Matrix provider needs a stored access token, which this repo doesn't keep. The endpoints'
+# `alerts: - type: custom` entries only document intent. Every check alerts, whether or not it lists `alerts:`.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: gatus-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: gatus
+      rules:
+        # A missed heartbeat (external endpoint) is one failed result that stays until the next push
+        - alert: GatusCheckFailing
+          expr: gatus_results_endpoint_success == 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: 'Gatus: {{ $labels.group }} / {{ $labels.name }} is failing'
+            description: >-
+              Its last results failed for 10 minutes or more. Details and history:
+              https://status.home.example.com (key {{ $labels.key }}). Heartbeats ("external endpoints") fail
+              when the job that pushes them stops or reports an error.
+        - alert: GatusDown
+          expr: absent(up{job="gatus"} == 1)
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: Gatus isn't being scraped, so no check or heartbeat alerts can fire
+            description: Prometheus has had no successful scrape of Gatus for 10 minutes. kubectl -n gatus get pods

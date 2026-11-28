@@ -1,0 +1,55 @@
+---
+# External Endpoints for PVE Exporter running on Proxmox host
+apiVersion: v1
+kind: Endpoints
+metadata:
+  name: pve-exporter-external
+  namespace: monitoring
+  labels:
+    app: pve-exporter
+subsets:
+  - addresses:
+      - ip: 10.0.0.10
+    ports:
+      - name: metrics
+        port: 9221
+        protocol: TCP
+---
+# Service to expose the external Endpoints
+apiVersion: v1
+kind: Service
+metadata:
+  name: pve-exporter-external
+  namespace: monitoring
+  labels:
+    app: pve-exporter
+spec:
+  type: ClusterIP
+  clusterIP: None # Headless service for external endpoints
+  ports:
+    - name: metrics
+      port: 9221
+      targetPort: 9221
+      protocol: TCP
+---
+# ServiceMonitor to scrape PVE Exporter
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: pve-exporter
+  namespace: monitoring
+  labels:
+    app: pve-exporter
+    release: kube-prometheus-stack
+spec:
+  endpoints:
+    - port: metrics
+      path: /pve
+      params:
+        target:
+          - localhost
+      interval: 60s
+      scrapeTimeout: 30s
+  selector:
+    matchLabels:
+      app: pve-exporter

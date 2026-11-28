@@ -1,0 +1,106 @@
+---
+# Hourly backup of the Fleetlayer control plane's database to
+# /mnt/backups/backblaze/fleetlayer (a host directory mounted into the K3s
+# LXC), which restic ships to B2 every night (ansible/playbooks/backups.yml). It holds node and webhook token hashes,
+# subscriptions and the event log; no user credentials.
+#
+# VACUUM INTO takes a consistent online copy, as Fleetlayer's deploy contract
+# asks (never a file copy of a WAL database), and it must pass integrity_check
+# before it's kept. 48 hours of hourly copies stay on the host. Runs as uid 65532
+# with the volume read-write: SQLite readers of a WAL database write its -shm.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fleetlayer-backup
+  namespace: fleetlayer
+spec:
+  schedule: '23 * * * *'
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 900
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: keinos/sqlite3:3.54.1
+              command: [/bin/sh, /scripts/backup.sh]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 256Mi
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                - name: backup
+                  mountPath: /backup
+                - name: tmp
+                  mountPath: /tmp
+                - name: script
+                  mountPath: /scripts
+                  readOnly: true
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: fleetlayer-data
+            - name: backup
+              hostPath:
+                path: /mnt/backups/backblaze/fleetlayer
+                type: Directory
+            - name: tmp
+              emptyDir: {}
+            - name: script
+              configMap:
+                name: fleetlayer-backup-script
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fleetlayer-backup-script
+  namespace: fleetlayer
+data:
+  backup.sh: |
+    set -eu
+    DB=/data/control.db
+    DIR=/backup/hourly
+    # sqlite3 would create an empty database at a missing path
+    if [ ! -f "$DB" ]; then
+      echo "$DB does not exist" >&2
+      exit 1
+    fi
+    mkdir -p "$DIR"
+    rm -f "$DIR"/.*.tmp
+    TS=$(date -u +%Y%m%dT%H%M%SZ)
+    TMP="$DIR/.control-$TS.db.tmp"
+    sqlite3 "$DB" "PRAGMA busy_timeout = 30000; VACUUM INTO '$TMP';"
+    CHECK=$(sqlite3 "$TMP" "PRAGMA integrity_check;")
+    if [ "$CHECK" != ok ]; then
+      echo "integrity_check failed: $CHECK" >&2
+      rm -f "$TMP"
+      exit 1
+    fi
+    mv "$TMP" "$DIR/control-$TS.db"
+    find "$DIR" -name 'control-*.db' -mmin +2880 -delete
+    ls -l "$DIR/control-$TS.db"
+    wget -q -O /dev/null --post-data= \
+      --header "Authorization: Bearer fleetlayer-backup" \
+      "http://gatus.gatus.svc.cluster.local/api/v1/endpoints/Cron-Jobs_Fleetlayer-Backup/external?success=true"

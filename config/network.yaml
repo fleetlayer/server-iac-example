@@ -1,0 +1,55 @@
+# Single source of truth for network configuration: read by Terraform
+# (terraform/modules/network), the Ansible inventory and group_vars.
+networks:
+  main:
+    subnet: 10.0.0.0/24
+    gateway: 10.0.0.1
+    static_range:
+      start: 10.0.0.1
+      end: 10.0.0.99
+    dhcp_range:
+      start: 10.0.0.100
+      end: 10.0.0.254
+
+    # MetalLB L2 LoadBalancer pool, carved out of the static range. Nothing
+    # else on the LAN may use an address in this range, or it will answer ARP
+    # for a service VIP and intermittently break that service.
+    metallb:
+      pool_start: 10.0.0.12
+      pool_end: 10.0.0.20
+
+    hosts:
+      proxmox: 10.0.0.10
+      k3s: 10.0.0.11
+      traefik_lb: 10.0.0.12 # MetalLB VIP (k3s/apps/traefik/values.yaml)
+      dns: 10.0.0.1 # LAN resolver for guests and tailnet split DNS (your router, or a DNS server of your own)
+      tailscale_exit_node: 10.0.0.31 # Example LXC
+      agents: 10.0.0.37 # VM: coding agents
+
+  # An example VLAN with no hosts of its own (e.g. IoT devices)
+  iot:
+    vlan_id: 30
+    subnet: 10.0.30.0/24
+    gateway: 10.0.30.1
+    static_range:
+      start: 10.0.30.1
+      end: 10.0.30.99
+    dhcp_range:
+      start: 10.0.30.100
+      end: 10.0.30.254
+
+# Guests' MAC addresses (Terraform sets them, so DHCP reservations and
+# firewall rules can rely on them). Use any locally administered addresses.
+devices:
+  k3s:
+    mac: '02:00:00:00:00:01'
+    network: main
+    ip: 10.0.0.11
+  agents:
+    mac: '02:00:00:00:00:02'
+    network: main
+    ip: 10.0.0.37
+  tailscale_exit_node:
+    mac: '02:00:00:00:00:03'
+    network: main
+    ip: 10.0.0.31

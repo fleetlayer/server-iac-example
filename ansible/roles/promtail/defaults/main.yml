@@ -1,0 +1,34 @@
+---
+# Promtail version to install
+promtail_version: '3.6.2'
+
+# Loki push endpoint
+promtail_loki_url: 'https://loki.{{ site.home_domain }}/loki/api/v1/push'
+
+# Installation paths
+promtail_install_dir: '/opt/promtail'
+promtail_config_file: '/opt/promtail/promtail-config.yaml'
+promtail_positions_file: '/var/lib/promtail/positions.yaml'
+
+# System user
+promtail_user: 'promtail'
+promtail_group: 'promtail'
+
+# Binary download URL (architecture determined dynamically)
+# promtail_arch is set in tasks based on ansible_architecture
+promtail_binary_url: 'https://github.com/grafana/loki/releases/download/v{{ promtail_version }}/promtail-linux-{{ promtail_arch }}.zip'
+
+# The journal is the only system log source: rsyslog copies it into
+# /var/log/syslog, auth.log and kern.log, and scraping those too stored every
+# line twice.
+# RE2 expressions for journal lines to drop before shipping (per-host noise).
+promtail_journal_drop_expressions: []
+
+# Extra scrape configs (override per host for app-specific logs)
+promtail_extra_scrape_configs: ''
+
+# Grant promtail CAP_DAC_READ_SEARCH (read any file) for logs that can't be
+# made group/ACL-readable reliably.
+promtail_read_all_files: false
+# Credentials are injected from secrets.yml via op inject
+# promtail_basic_auth_user and promtail_basic_auth_password

@@ -1,0 +1,103 @@
+---
+# Traefik: the cluster's ingress, a MetalLB LoadBalancer on traefik_lb (config/network.yaml)
+deployment:
+  replicas: 1
+  # Force rollout on cert-manager rotation of the wildcard TLS secret
+  # (Traefik did not reliably reload it on its own). Cert is referenced
+  # from IngressRoutes, not mounted, so `auto` would not detect it.
+  podAnnotations:
+    secret.reloader.stakater.com/reload: home-example-com-tls
+
+# Service configuration - LoadBalancer with MetalLB
+service:
+  enabled: true
+  type: LoadBalancer
+  loadBalancerIP: 10.0.0.12
+  annotations:
+    metallb.universe.tf/address-pool: homelab-pool
+
+# Remove host network configuration - using LoadBalancer instead
+# hostNetwork: false (default)
+# dnsPolicy: ClusterFirst (default)
+
+# Dashboard configuration
+dashboard:
+  enabled: true
+
+# Resource limits
+resources:
+  limits:
+    cpu: 500m
+    memory: 512Mi
+  requests:
+    cpu: 100m
+    memory: 128Mi
+
+# Container security context - no special capabilities needed with LoadBalancer
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  capabilities:
+    drop: [ALL]
+
+# Pod security context for plugin storage
+podSecurityContext:
+  fsGroup: 65532
+
+# Logging
+logs:
+  general:
+    level: INFO
+    # Plain text for Loki, without ANSI color codes
+    noColor: true
+  access:
+    enabled: true
+    # JSON is easy to query in Loki
+    format: json
+
+# Metrics
+metrics:
+  prometheus:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+      namespace: monitoring
+      interval: 30s
+
+# TLS configuration
+tls:
+  options:
+    default:
+      minVersion: VersionTLS12
+      cipherSuites:
+        - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305
+
+# Port configuration - entrypoints for LoadBalancer
+ports:
+  traefik:
+    port: 8080
+    expose:
+      default: true
+    exposedPort: 8080
+  web:
+    port: 80
+    redirections:
+      entryPoint:
+        to: websecure
+        scheme: https
+        permanent: true
+  websecure:
+    port: 443
+    tls:
+      enabled: true
+
+# Allow ExternalName services and cross-namespace references
+providers:
+  kubernetesIngress:
+    allowExternalNameServices: true
+  kubernetesCRD:
+    allowExternalNameServices: true
+    allowCrossNamespace: true

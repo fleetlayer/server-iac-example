@@ -1,0 +1,6 @@
+---
+# Common role defaults.
+
+# yq (mikefarah) — pinned Go binary version + architecture. Not in Debian apt.
+common_yq_version: v4.53.3
+common_yq_arch: "{{ 'arm64' if ansible_architecture in ['aarch64', 'arm64'] else 'amd64' }}"

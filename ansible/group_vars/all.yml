@@ -1,0 +1,30 @@
+---
+# Site values (config/site.yaml) and network layout (config/network.yaml):
+# the single source for both, shared with Terraform
+site: "{{ lookup('file', '../../config/site.yaml') | from_yaml }}"
+networks: "{{ (lookup('file', '../../config/network.yaml') | from_yaml).networks }}"
+devices: "{{ (lookup('file', '../../config/network.yaml') | from_yaml).devices }}"
+
+# Convenience aliases for common network values
+static_ips:
+  gateway: '{{ networks.main.gateway }}'
+  proxmox: '{{ networks.main.hosts.proxmox }}'
+  k3s_cluster: '{{ networks.main.hosts.k3s }}'
+  traefik_lb: '{{ networks.main.hosts.traefik_lb }}'
+
+main_network:
+  subnet: '{{ networks.main.subnet }}'
+  static_range_start: '{{ networks.main.static_range.start }}'
+  static_range_end: '{{ networks.main.static_range.end }}'
+  dhcp_range_start: '{{ networks.main.dhcp_range.start }}'
+  dhcp_range_end: '{{ networks.main.dhcp_range.end }}'
+
+metallb_config:
+  ip_range_start: '{{ networks.main.metallb.pool_start }}'
+  ip_range_end: '{{ networks.main.metallb.pool_end }}'
+
+# Gatus heartbeat base URL for scheduled jobs (k3s/apps/gatus/values.yaml)
+gatus_url: '{{ site.gatus_url }}'
+
+# Terraform creates the K3s LXC with this ID (terraform/proxmox/variables.tf)
+k3s_container_id: 200

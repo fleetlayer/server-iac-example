@@ -1,0 +1,20 @@
+---
+name: matrix-synapse
+namespace: matrix
+repoURL: https://ananace.gitlab.io/charts
+chart: matrix-synapse
+version: 3.12.21
+values: values.yaml
+ignoreDifferences:
+  - group: ''
+    kind: Secret
+    name: matrix-synapse
+    jqPathExpressions:
+      # Ignore secret data - Helm regenerates config on each render
+      - .data
+  - group: apps
+    kind: Deployment
+    name: matrix-synapse
+    jqPathExpressions:
+      # Ignore checksum annotation - changes when secrets regenerate
+      - .spec.template.metadata.annotations["checksum/secrets"]

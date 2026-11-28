@@ -1,0 +1,41 @@
+# server-iac-example
+
+> Infrastructure as code for a whole self-hosted server, written for an AI agent to build: a Proxmox host whose guests Terraform creates and Ansible configures, K3s with every app deployed by Argo CD from git, Tailscale as the private network, secrets from 1Password through External Secrets, monitoring with alerts to a Matrix room, restic backups to Backblaze B2, and an agents VM with one Unix user per agent role, each with herdr, Claude Code and a Fleetlayer node. Apache-2.0. Site-specific values are placeholders (example.com, 10.0.0.0/24).
+
+To build a server from it, read AGENTS.md, then follow docs/guides/ in order: each guide says what it builds, what only the person can do (marked "Person:"), the commands, and a check to pass before the next. Ask the person for everything they must do at once, not one thing at a time. Never ask them to paste a secret into chat: create the 1Password item with scripts/setup/onepassword-items.sh and tell them its name.
+
+## Start
+
+- [AGENTS.md](https://github.com/fleetlayer/server-iac-example/blob/main/AGENTS.md): rules for agents working in this repository, and where each kind of change goes
+- [Guides index](https://github.com/fleetlayer/server-iac-example/blob/main/docs/guides/README.md): the build, in order
+- [VARIABLES.md](https://github.com/fleetlayer/server-iac-example/blob/main/VARIABLES.md): every setting and where it's used
+- [config/site.yaml](https://github.com/fleetlayer/server-iac-example/blob/main/config/site.yaml): the person's values
+- [config/onepassword-items.yaml](https://github.com/fleetlayer/server-iac-example/blob/main/config/onepassword-items.yaml): every secret, and who supplies it
+
+## Guides
+
+- [00 Overview](https://github.com/fleetlayer/server-iac-example/blob/main/docs/guides/00-overview.md): what goes where, and why
+- [01 Before you start](https://github.com/fleetlayer/server-iac-example/blob/main/docs/guides/01-before-you-start.md): a private copy, the accounts, the settings, the Terraform state bucket
+- [02 Secrets](https://github.com/fleetlayer/server-iac-example/blob/main/docs/guides/02-secrets.md): every 1Password item, made up front
+- [03 Tailscale](https://github.com/fleetlayer/server-iac-example/blob/main/docs/guides/03-tailscale.md): the tailnet's policy, tags and OAuth clients
+- [04 The Proxmox host](https://github.com/fleetlayer/server-iac-example/blob/main/docs/guides/04-proxmox-host.md): host packages, ZFS datasets, Tailscale, exporters
+- [05 Guests](https://github.com/fleetlayer/server-iac-example/blob/main/docs/guides/05-guests.md): the K3s container, the agents VM, the example container
+- [06 K3s and Argo CD](https://github.com/fleetlayer/server-iac-example/blob/main/docs/guides/06-k3s-and-argocd.md): the cluster and everything it deploys
+- [07 Monitoring and alerts](https://github.com/fleetlayer/server-iac-example/blob/main/docs/guides/07-monitoring.md): the alert room, an agent that hears alerts, an end-to-end alert test
+- [08 Backups](https://github.com/fleetlayer/server-iac-example/blob/main/docs/guides/08-backups.md): restic to B2, and a restore
+- [09 The agents VM](https://github.com/fleetlayer/server-iac-example/blob/main/docs/guides/09-agents-vm.md): one Unix user per role, herdr, Claude Code
+- [10 Fleetlayer](https://github.com/fleetlayer/server-iac-example/blob/main/docs/guides/10-fleetlayer.md): the control plane, a node per role, the access policy
+- [11 Adding things](https://github.com/fleetlayer/server-iac-example/blob/main/docs/guides/11-adding-things.md): a new role, service or guest; moving and upgrading
+
+## Reference
+
+- [Overview](https://github.com/fleetlayer/server-iac-example/blob/main/docs/OVERVIEW.md): the architecture in one page
+- [Deployment order](https://github.com/fleetlayer/server-iac-example/blob/main/docs/DEPLOYMENT.md): the bootstrap order in short
+- [Container setup policy](https://github.com/fleetlayer/server-iac-example/blob/main/docs/CONTAINER_SETUP_POLICY.md): adding a guest
+- [Agents VM](https://github.com/fleetlayer/server-iac-example/blob/main/docs/services/agents-vm.md), [Fleetlayer](https://github.com/fleetlayer/server-iac-example/blob/main/docs/services/fleetlayer.md), [Matrix](https://github.com/fleetlayer/server-iac-example/blob/main/docs/services/matrix.md)
+- [1Password](https://github.com/fleetlayer/server-iac-example/blob/main/docs/skills/1password.md), [Argo CD](https://github.com/fleetlayer/server-iac-example/blob/main/docs/skills/argocd.md), [Backups](https://github.com/fleetlayer/server-iac-example/blob/main/docs/skills/backups.md), [Monitoring](https://github.com/fleetlayer/server-iac-example/blob/main/docs/skills/monitoring.md), [Terraform state](https://github.com/fleetlayer/server-iac-example/blob/main/docs/skills/terraform-state.md)
+- [Skill](https://github.com/fleetlayer/server-iac-example/blob/main/skills/server-iac/SKILL.md): install into ~/.claude/skills/ (Claude Code) or ~/.agents/skills/ (Codex) for an agent that maintains a server built from this
+
+## Related
+
+- [Fleetlayer](https://fleetlayer.ai/docs/): connects the agent sessions on every machine (messages, webhooks, access rules); its guides cover laptops, nodes, monitoring and moving components

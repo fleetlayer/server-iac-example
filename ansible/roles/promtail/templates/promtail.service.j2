@@ -1,0 +1,30 @@
+[Unit]
+Description=Promtail Log Collector
+Documentation=https://grafana.com/docs/loki/latest/clients/promtail/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ promtail_user }}
+Group={{ promtail_group }}
+{% if promtail_read_all_files %}
+# Read-only access to log files regardless of owner/mode (e.g. an app that
+# recreates its log as root 0600 on every rotation, resetting any ACL mask). Grants read+search only, never write.
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+{% endif %}
+ExecStart={{ promtail_install_dir }}/promtail -config.file={{ promtail_config_file }}
+Restart=always
+RestartSec=10s
+TimeoutStopSec=30s
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/promtail
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

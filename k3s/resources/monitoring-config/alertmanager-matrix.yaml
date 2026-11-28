@@ -1,0 +1,179 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager-matrix
+  namespace: monitoring
+  labels:
+    app: alertmanager-matrix
+spec:
+  type: ClusterIP
+  selector:
+    app: alertmanager-matrix
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager-matrix
+  namespace: monitoring
+  labels:
+    app: alertmanager-matrix
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: alertmanager-matrix
+  template:
+    metadata:
+      labels:
+        app: alertmanager-matrix
+    spec:
+      initContainers:
+        - name: config-generator
+          image: python:3.11-slim
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: MATRIX_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: alertmanager-matrix-bot
+                  key: user
+            - name: MATRIX_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: alertmanager-matrix-bot
+                  key: password
+          command:
+            - sh
+            - -ceu
+            - |
+              python3 - <<'PY'
+              import json
+              import os
+              from pathlib import Path
+              from urllib import error, request
+
+              synapse_url = "http://matrix-synapse.matrix.svc.cluster.local:8008"
+              username = os.environ["MATRIX_USERNAME"]
+              password = os.environ["MATRIX_PASSWORD"]
+              user_id = f"@{username}:matrix.home.example.com"
+
+              login_request = request.Request(
+                  f"{synapse_url}/_matrix/client/v3/login",
+                  data=json.dumps(
+                      {
+                          "type": "m.login.password",
+                          "identifier": {"type": "m.id.user", "user": username},
+                          "password": password,
+                      }
+                  ).encode(),
+                  headers={"Content-Type": "application/json"},
+                  method="POST",
+              )
+
+              try:
+                  with request.urlopen(login_request, timeout=20) as response:
+                      login_response = json.load(response)
+              except error.HTTPError as exc:
+                  raise SystemExit(
+                      f"Matrix login failed with HTTP {exc.code}: {exc.read().decode()}"
+                  )
+
+              token = login_response.get("access_token")
+              if not token:
+                  raise SystemExit(
+                      f"Matrix login response was missing access_token: {login_response}"
+                  )
+
+              # The receiver requires room IDs (!xyz:server) in room-mapping, not
+              # aliases - joining by alias fails with a misleading 404. Resolve the
+              # room aliases at startup so no
+              # room ID is hardcoded here.
+              from urllib.parse import quote
+
+              def resolve(localpart):
+                  alias = f"#{localpart}:matrix.home.example.com"
+                  try:
+                      with request.urlopen(
+                          f"{synapse_url}/_matrix/client/v3/directory/room/{quote(alias, safe='')}",
+                          timeout=20,
+                      ) as response:
+                          room_id = json.load(response)["room_id"]
+                  except error.HTTPError as exc:
+                      raise SystemExit(
+                          f"Could not resolve {alias}: HTTP {exc.code}: {exc.read().decode()}"
+                      )
+                  print(f"Resolved {alias} -> {room_id}")
+                  return room_id
+
+              room_id = resolve("infrastructure-alerts")
+              # Alertmanager's Watchdog every 30 minutes; an external reader can ping
+              # a dead man's switch (e.g. Healthchecks.io), so the whole alert path is watched
+              # from outside. Nobody reads this room.
+              heartbeat_room_id = resolve("alert-heartbeat")
+
+              config = """http:
+                address: "0.0.0.0"
+                port: 3000
+                alerts-path-prefix: /alerts
+                metrics-enabled: true
+                metrics-path: /metrics
+              matrix:
+                homeserver-url: http://matrix-synapse.matrix.svc.cluster.local:8008
+                user-id: "__USER_ID__"
+                access-token: "__ACCESS_TOKEN__"
+                room-mapping:
+                  infrastructure-alerts: "__ROOM_ID__"
+                  alert-heartbeat: "__HEARTBEAT_ROOM_ID__"
+              templating:
+                firing-template: |
+                  {{ $color := "yellow" }}
+                  {{ if eq .Alert.Labels.severity "warning" }}{{ $color = "orange" }}{{ end }}
+                  {{ if eq .Alert.Labels.severity "critical" }}{{ $color = "red" }}{{ end }}
+                  <p><strong><font color="{{ $color }}">🚨 {{ .Alert.Status | ToUpper }}</font></strong>
+                  <br/><strong>{{ .Alert.Labels.alertname }}</strong>
+                  {{ if .Alert.Labels.severity }} ({{ .Alert.Labels.severity }}){{ end }}
+                  <br/>{{ if .Alert.Annotations.summary }}{{ .Alert.Annotations.summary }}{{ end }}
+                  {{ if .Alert.Annotations.description }}<br/>{{ .Alert.Annotations.description }}{{ end }}</p>
+                resolved-template: |
+                  <p><strong><font color="green">✅ RESOLVED</font></strong>
+                  <br/><strong>{{ .Alert.Labels.alertname }}</strong>
+                  {{ if .Alert.Annotations.summary }}<br/>{{ .Alert.Annotations.summary }}{{ end }}</p>
+              """
+
+              config = (
+                  config.replace("__USER_ID__", user_id)
+                  .replace("__ACCESS_TOKEN__", token)
+                  .replace("__ROOM_ID__", room_id)
+                  .replace("__HEARTBEAT_ROOM_ID__", heartbeat_room_id)
+              )
+              Path("/config/config.yaml").write_text(config)
+              PY
+          volumeMounts:
+            - name: config
+              mountPath: /config
+      containers:
+        - name: alertmanager-matrix
+          image: metio/matrix-alertmanager-receiver:2026.9.9
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config-path=/config/config.yaml
+          ports:
+            - name: http
+              containerPort: 3000
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          volumeMounts:
+            - name: config
+              mountPath: /config
+      volumes:
+        - name: config
+          emptyDir: {}

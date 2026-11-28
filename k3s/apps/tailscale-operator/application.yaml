@@ -1,0 +1,13 @@
+---
+# Tailscale Kubernetes operator: serves Ingresses with ingressClassName
+# `tailscale` on the home tailnet (example-tailnet.ts.net) with Let's Encrypt
+# certificates, without Traefik or public DNS.
+# Its OAuth client (tag:k8s-operator) comes from terraform/tailscale via
+# 1Password (k3s/resources/tailscale-operator-config).
+# https://tailscale.com/kb/1236/kubernetes-operator
+name: tailscale-operator
+namespace: tailscale
+repoURL: https://pkgs.tailscale.com/helmcharts
+chart: tailscale-operator
+version: 1.104.7
+values: values.yaml

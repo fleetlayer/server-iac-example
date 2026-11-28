@@ -1,0 +1,20 @@
+# Managed by Ansible (ansible/roles/agents_vm/templates/fleetlayer-node.yaml.j2).
+# Fleetlayer's docs: https://fleetlayer.ai/docs/guides/node-services/
+name: {{ fl_node.name }}
+# Messages reach Claude Code through its own channel; never type into a tab a
+# person may be typing in
+typing_fallback: false
+control:
+  url: {{ agents_vm_fleetlayer_control_url }}
+  token_file: {{ fl_node.home }}/.config/fleetlayer/node-token
+# Gatus external endpoint Fleetlayer / {{ fl_node.name }} (k3s/apps/gatus/values.yaml):
+# success=false when the node is unhealthy, an alert when it stops reporting
+heartbeat:
+  url: {{ site.gatus_url }}/api/v1/endpoints/fleetlayer_{{ fl_node.name }}/external
+  token_file: {{ fl_node.home }}/.config/fleetlayer/heartbeat-token
+  every: 60
+plugins:
+  - name: herdr
+    command: fleetlayer-herdr
+  - name: claude-code
+    command: fleetlayer-claude-code

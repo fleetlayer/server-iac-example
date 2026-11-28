@@ -1,0 +1,66 @@
+---
+# Fleetlayer's access policy (see Fleetlayer's docs/access-control.md and
+# deploy/examples/policy.yaml). The control plane applies it itself
+# (FLEETLAYER_CONTROL_POLICY_FILE, k3s/apps/fleetlayer/values.yaml) at start and
+# within about a minute of a change, without a restart, so the stored policy
+# matches git exactly and the agents it limits can't change it. A file that
+# isn't a valid policy keeps the stored one and fails /healthz?strict (Gatus).
+#
+# This example: one person (you) and two agent users on the agents VM, each
+# with its own Fleetlayer node (<tab>@agents-<user>):
+#   triage  reads text strangers wrote (email), so its messages are untrusted
+#   worker  a general background worker
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fleetlayer-acl
+  namespace: fleetlayer
+data:
+  policy.yaml: |
+    version: 2
+    default: allow                       # a fleet of one person; the agents below are the exceptions
+
+    groups:
+      # Agents that read text strangers wrote (email, public submissions)
+      untrusted-input: ["*@agents-triage"]
+      # Agents that aren't the person's own sessions
+      restricted: ["*@agents-triage", "*@agents-worker"]
+
+    deny:
+      - who: group:restricted
+        can: [use_tool, sync, attach]
+        why: no shared tools (a signed-in browser), no sync bundles and no typing into other sessions' terminals
+      - who: group:restricted
+        can: start
+        why: restricted agents don't start sessions on other nodes
+      - who: "*"
+        can: [answer, close]
+        why: answering a blocked prompt approves what it asks, and closing ends a session; only the person does either
+
+    only:
+      - who: group:restricted
+        can: read
+        to: []
+        why: no fleet view, summaries or catch-ups of other sessions
+      - who: "*@agents-worker"
+        can: message
+        to: ["*@agents"]
+        why: only the person's own sessions on the agents VM
+
+    # Pages and apps: every space belongs to the person
+    owners:
+      "page:you/*": person:you
+      "app:you/*": person:you
+
+    # Autonomous agents: never ask the person to approve
+    ask: []
+
+    # Their messages arrive labelled as outside data
+    untrusted: [group:untrusted-input]
+
+    limits:
+      - who: "*@agents-triage"
+        messages_per_hour: 120
+      - who: "*@agents-worker"
+        messages_per_hour: 30
+        distinct_recipients_per_hour: 3

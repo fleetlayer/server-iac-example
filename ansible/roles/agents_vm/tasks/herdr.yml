@@ -1,0 +1,55 @@
+---
+# herdr (https://herdr.dev): one binary for the machine, and a server per user
+# as a user service, so each role's tabs keep running with nobody attached.
+# Included once by main.yml (the binary), then once per user with `hu` set:
+#   hu.name, hu.home, hu.uid
+
+- name: Install herdr {{ agents_vm_herdr_version }}
+  when: hu is not defined
+  block:
+    - name: Create herdr's directory
+      ansible.builtin.file:
+        path: '/opt/herdr-{{ agents_vm_herdr_version }}'
+        state: directory
+        mode: '0755'
+
+    - name: Download herdr {{ agents_vm_herdr_version }}
+      ansible.builtin.get_url:
+        url: 'https://github.com/herdrdev/herdr/releases/download/v{{ agents_vm_herdr_version }}/herdr-linux-{{ ansible_architecture }}'
+        dest: '/opt/herdr-{{ agents_vm_herdr_version }}/herdr'
+        checksum: 'sha256:{{ agents_vm_herdr_sha256[ansible_architecture] }}'
+        mode: '0755'
+
+    - name: Put herdr on PATH
+      ansible.builtin.file:
+        src: '/opt/herdr-{{ agents_vm_herdr_version }}/herdr'
+        dest: /usr/local/bin/herdr
+        state: link
+        force: true
+      register: agents_vm_herdr_link
+
+- name: Run herdr's server for {{ hu.name }}
+  when: hu is defined
+  block:
+    - name: Install herdr's user service, {{ hu.name }}
+      ansible.builtin.template:
+        src: herdr.service.j2
+        dest: '{{ hu.home }}/.config/systemd/user/herdr.service'
+        owner: '{{ hu.name }}'
+        group: '{{ hu.name }}'
+        mode: '0644'
+      register: agents_vm_herdr_unit
+
+    # A new herdr restarts the servers: herdr saves its tabs on SIGTERM and the
+    # new server resumes each agent
+    - name: Start herdr's server, {{ hu.name }}
+      ansible.builtin.systemd:
+        name: herdr.service
+        scope: user
+        enabled: true
+        daemon_reload: true
+        state: "{{ 'restarted' if (agents_vm_herdr_unit.changed or (agents_vm_herdr_link.changed | default(false))) else 'started' }}"
+      become: true
+      become_user: '{{ hu.name }}'
+      environment:
+        XDG_RUNTIME_DIR: '/run/user/{{ hu.uid }}'

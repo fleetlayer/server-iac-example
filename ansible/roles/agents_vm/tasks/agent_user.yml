@@ -1,0 +1,91 @@
+---
+# One agent's own Unix user: what main.yml gives the login user, minus
+# everything that agent mustn't hold. Included once per agents_vm_agents entry
+# with `agent` set. You reach its sessions with Tailscale SSH as that user.
+
+- name: Create the agent's user, {{ agent.name }}
+  ansible.builtin.user:
+    name: '{{ agent.name }}'
+    shell: /bin/bash
+    create_home: true
+  register: agents_vm_agent_user_result
+
+- name: Remember the agent's uid and home, {{ agent.name }}
+  ansible.builtin.set_fact:
+    agents_vm_agent_uid: '{{ agents_vm_agent_user_result.uid }}'
+    agents_vm_agent_home: '{{ agents_vm_agent_user_result.home }}'
+
+# No user can read another's home
+- name: Keep the agent's home private, {{ agent.name }}
+  ansible.builtin.file:
+    path: '{{ agents_vm_agent_home }}'
+    state: directory
+    mode: '0700'
+
+- name: Keep the agent's services running without a login, {{ agent.name }}
+  ansible.builtin.command: loginctl enable-linger {{ agent.name }}
+  args:
+    creates: '/var/lib/systemd/linger/{{ agent.name }}'
+
+- name: Wait for the agent's systemd instance, {{ agent.name }}
+  ansible.builtin.wait_for:
+    path: '/run/user/{{ agents_vm_agent_uid }}/bus'
+    timeout: 60
+
+- name: Create the agent's directories, {{ agent.name }}
+  ansible.builtin.file:
+    path: '{{ agents_vm_agent_home }}/{{ item }}'
+    state: directory
+    owner: '{{ agent.name }}'
+    group: '{{ agent.name }}'
+    mode: '0700'
+  loop:
+    - .claude
+    - .config
+    - .config/op
+    - .config/systemd
+    - .config/systemd/user
+    - .local
+    - .local/bin
+    - '{{ agent.workdir }}'
+
+- name: Install Claude Code for the agent, or put its link right, {{ agent.name }}
+  ansible.builtin.command: /usr/local/bin/claude-ensure-install
+  become: true
+  become_user: '{{ agent.name }}'
+  register: agents_vm_agent_claude_install_result
+  changed_when: agents_vm_agent_claude_install_result.stdout != 'ok'
+
+- name: Put ~/.local/bin on the agent's PATH, {{ agent.name }}
+  ansible.builtin.lineinfile:
+    path: '{{ agents_vm_agent_home }}/.bashrc'
+    line: 'export PATH="$HOME/.local/bin:$PATH"'
+    owner: '{{ agent.name }}'
+    group: '{{ agent.name }}'
+    mode: '0644'
+    create: true
+
+# The agent's standing instructions: who it is, what it may touch
+- name: Write the agent's instructions, {{ agent.name }}
+  ansible.builtin.template:
+    src: agent-CLAUDE.md.j2
+    dest: '{{ agents_vm_agent_home }}/.claude/CLAUDE.md'
+    owner: '{{ agent.name }}'
+    group: '{{ agent.name }}'
+    mode: '0600'
+
+- name: Install the agents vault's service account token, {{ agent.name }}
+  ansible.builtin.copy:
+    content: '{{ agents_vm_op_service_account_token }}'
+    dest: '{{ agents_vm_agent_home }}/.config/op/service-account-token'
+    owner: '{{ agent.name }}'
+    group: '{{ agent.name }}'
+    mode: '0600'
+  when: agent.op_token | default(false)
+  no_log: true
+
+- name: Remove the service account token from an agent without one, {{ agent.name }}
+  ansible.builtin.file:
+    path: '{{ agents_vm_agent_home }}/.config/op/service-account-token'
+    state: absent
+  when: not (agent.op_token | default(false))

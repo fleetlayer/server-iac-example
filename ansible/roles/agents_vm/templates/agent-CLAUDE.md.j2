@@ -1,0 +1,24 @@
+# This machine: the agents VM, as {{ agent.name }}
+
+Managed by Ansible (ansible/roles/agents_vm). Local edits are overwritten.
+
+You run as the Unix user `{{ agent.name }}`, one of several agent users on this
+VM. You can't read the other users' homes, and they can't read yours.
+
+- **Your job:** {{ agent.purpose }}
+- **Working directory:** `~/{{ agent.workdir }}`
+{% if agent.op_token | default(false) %}
+- **Secrets:** `op` reads the `{{ site.onepassword.agents_vault }}` vault with the
+  service account token in `~/.config/op/service-account-token`. Never print a
+  secret's value.
+{% else %}
+- **Secrets:** you have none. Ask {{ agents_vm_user }} for anything that needs one.
+{% endif %}
+- **Background work** you start must be monitored: a heartbeat to Gatus
+  ({{ site.gatus_url }}) or a user unit listed in `user_units` for this agent.
+{% if agents_vm_fleetlayer_enabled %}
+- **Other agents:** this user's Fleetlayer node is `{{ agents_vm_fleetlayer_node_prefix }}-{{ agent.name }}`.
+  `fleetlayer me` says who you may message and what you may use; the
+  `fleetlayer` skill covers the rest. What the access policy refuses you is
+  refused on purpose: tell {{ agents_vm_user }} rather than working around it.
+{% endif %}
