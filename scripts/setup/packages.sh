@@ -93,7 +93,14 @@ elif command -v apt-get >/dev/null 2>&1; then
     # --- Always install tflint ---
     if ! command -v tflint >/dev/null 2>&1; then
         echo "Installing tflint..."
-        curl -s https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh | bash
+        TFLINT_VERSION="v0.66.0"
+        TFLINT_SHA256="22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e"
+        tmp=$(mktemp -d)
+        curl -fsSL -o "$tmp/tflint.zip" "https://github.com/terraform-linters/tflint/releases/download/${TFLINT_VERSION}/tflint_linux_amd64.zip"
+        echo "$TFLINT_SHA256  $tmp/tflint.zip" | sha256sum -c -
+        unzip -q -o "$tmp/tflint.zip" -d "$tmp"
+        sudo install -m 0755 "$tmp/tflint" /usr/local/bin/tflint
+        rm -rf "$tmp"
     else
         echo "tflint already installed."
     fi
