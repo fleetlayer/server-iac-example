@@ -137,13 +137,15 @@ elif command -v apt-get >/dev/null 2>&1; then
     # Install conftest
     if ! command -v conftest >/dev/null 2>&1; then
         echo "Installing conftest..."
-        ARCH=$(dpkg --print-architecture)     # amd64, arm64 …
-        LATEST=$(curl -s https://api.github.com/repos/open-policy-agent/conftest/releases/latest \
-                 | grep '"tag_name":' | cut -d '"' -f4 | sed 's/^v//')
-        DEB="conftest_${LATEST}_linux_${ARCH}.deb"
-        URL="https://github.com/open-policy-agent/conftest/releases/download/v${LATEST}/${DEB}"
-        curl -L "$URL" -o "/tmp/$DEB"
-        sudo apt install -y "/tmp/$DEB"
+        CONFTEST_VERSION="0.71.1"
+        CONFTEST_SHA256="c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985"
+        tmp=$(mktemp -d)
+        curl -fsSL -o "$tmp/conftest.tar.gz" \
+            "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}/conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz"
+        echo "$CONFTEST_SHA256  $tmp/conftest.tar.gz" | sha256sum -c -
+        tar -xzf "$tmp/conftest.tar.gz" -C "$tmp" conftest
+        sudo install -m 0755 "$tmp/conftest" /usr/local/bin/conftest
+        rm -rf "$tmp"
     else
         echo "conftest already installed."
     fi
