@@ -5,7 +5,8 @@
 3d619ea8767c64340546cb41b917ff65a1d67ee4:ansible/playbooks/k3s_lxc.yml:kubernetes-secret-yaml:207
 # The "onepassword" Helm repository's URL, matched by the key name.
 3d619ea8767c64340546cb41b917ff65a1d67ee4:helm-repos.yaml:generic-password:6
-# The matrix-synapse chart's own default password for its in-cluster Redis, which only Synapse's pods reach.
+# The matrix-synapse chart's default Redis password, in this file until sc-9976 generated one in 1Password. The scan
+# reads the whole history, so the old commit keeps its entry.
 3d619ea8767c64340546cb41b917ff65a1d67ee4:k3s/resources/matrix-config/external-secret.yaml:generic-password:53
 # A Gatus heartbeat bearer token here is the endpoint's name, not a secret.
 3d619ea8767c64340546cb41b917ff65a1d67ee4:docs/guides/07-monitoring.md:curl-auth-header:68

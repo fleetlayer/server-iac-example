@@ -105,6 +105,15 @@ extraConfig:
   remote_media_download_per_second: 10G
   remote_media_download_burst_count: 100G
 
+# The chart's own Redis (only Synapse's pods reach it) takes its password from the ExternalSecret, not the chart's
+# default. Changing the password: sync matrix-config, wait for the Secret's new redis-password, then restart Redis
+# first and Synapse once Redis is ready. Restarted together, Synapse logs NOAUTH tracebacks for about 20 seconds,
+# until the old Redis pod (still on the old password) has gone: harmless, as Redis keeps nothing.
+redis:
+  auth:
+    existingSecret: matrix-synapse
+    existingSecretPasswordKey: redis-password
+
 # PostgreSQL configuration (use shared PostgreSQL)
 postgresql:
   enabled: false
