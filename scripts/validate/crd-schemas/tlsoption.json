@@ -80,9 +80,6 @@
       "type": "object"
     }
   },
-  "required": [
-    "metadata",
-    "spec"
-  ],
+  "required": ["metadata", "spec"],
   "type": "object"
 }
