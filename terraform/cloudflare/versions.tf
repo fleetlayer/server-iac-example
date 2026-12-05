@@ -6,7 +6,7 @@ terraform {
     }
     onepassword = {
       source  = "1Password/onepassword"
-      version = "~> 2.1"
+      version = "~> 3.4"
     }
   }
   required_version = ">= 1.5"
