@@ -94,7 +94,9 @@
                     "type": "string"
                   }
                 },
-                "required": ["name"],
+                "required": [
+                  "name"
+                ],
                 "type": "object"
               },
               "type": "array"
@@ -209,7 +211,10 @@
               "properties": {
                 "kind": {
                   "description": "Kind defines the kind of the Service.",
-                  "enum": ["Service", "TraefikService"],
+                  "enum": [
+                    "Service",
+                    "TraefikService"
+                  ],
                   "type": "string"
                 },
                 "name": {
@@ -295,7 +300,9 @@
                   "type": "integer"
                 }
               },
-              "required": ["name"],
+              "required": [
+                "name"
+              ],
               "type": "object"
             },
             "status": {
@@ -885,6 +892,9 @@
       "type": "object"
     }
   },
-  "required": ["metadata", "spec"],
+  "required": [
+    "metadata",
+    "spec"
+  ],
   "type": "object"
 }

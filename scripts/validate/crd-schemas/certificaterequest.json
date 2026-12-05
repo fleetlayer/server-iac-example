@@ -16,7 +16,10 @@
     "spec": {
       "description": "Specification of the desired state of the CertificateRequest resource.\nhttps://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#spec-and-status",
       "type": "object",
-      "required": ["issuerRef", "request"],
+      "required": [
+        "issuerRef",
+        "request"
+      ],
       "properties": {
         "duration": {
           "description": "Requested 'duration' (i.e. lifetime) of the Certificate. Note that the\nissuer may choose to ignore the requested duration, just like any other\nrequested attribute.",
@@ -47,7 +50,9 @@
         "issuerRef": {
           "description": "Reference to the issuer responsible for issuing the certificate.\nIf the issuer is namespace-scoped, it must be in the same namespace\nas the Certificate. If the issuer is cluster-scoped, it can be used\nfrom any namespace.\n\nThe `name` field of the reference must always be specified.",
           "type": "object",
-          "required": ["name"],
+          "required": [
+            "name"
+          ],
           "properties": {
             "group": {
               "description": "Group of the resource being referred to.",
@@ -131,7 +136,10 @@
           "items": {
             "description": "CertificateRequestCondition contains condition information for a CertificateRequest.",
             "type": "object",
-            "required": ["status", "type"],
+            "required": [
+              "status",
+              "type"
+            ],
             "properties": {
               "lastTransitionTime": {
                 "description": "LastTransitionTime is the timestamp corresponding to the last status\nchange of this condition.",
@@ -149,7 +157,11 @@
               "status": {
                 "description": "Status of the condition, one of (`True`, `False`, `Unknown`).",
                 "type": "string",
-                "enum": ["True", "False", "Unknown"]
+                "enum": [
+                  "True",
+                  "False",
+                  "Unknown"
+                ]
               },
               "type": {
                 "description": "Type of the condition, known values are (`Ready`, `InvalidRequest`,\n`Approved`, `Denied`).",
@@ -157,7 +169,9 @@
               }
             }
           },
-          "x-kubernetes-list-map-keys": ["type"],
+          "x-kubernetes-list-map-keys": [
+            "type"
+          ],
           "x-kubernetes-list-type": "map"
         },
         "failureTime": {

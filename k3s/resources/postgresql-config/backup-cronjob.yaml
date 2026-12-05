@@ -15,11 +15,24 @@ spec:
       template:
         spec:
           restartPolicy: OnFailure
+          # The postgresql image's own user; restic runs as it too, so it can read the dumps.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 1001
+            fsGroup: 1001
+            seccompProfile:
+              type: RuntimeDefault
           initContainers:
             # Step 1: Dump PostgreSQL databases
             - name: pg-dump
               # The same image as the server (k3s/apps/postgresql/values.yaml)
               image: bitnamilegacy/postgresql:17.6.0-debian-12-r4
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
               command:
                 - /bin/bash
                 - -c
@@ -59,6 +72,8 @@ spec:
               volumeMounts:
                 - name: backup-staging
                   mountPath: /backup
+                - name: tmp
+                  mountPath: /tmp
               resources:
                 requests:
                   cpu: 50m
@@ -70,6 +85,11 @@ spec:
             # Step 2: Backup to B2 with restic
             - name: restic-backup
               image: restic/restic:0.17.3
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
               command:
                 - /bin/sh
                 - -c
@@ -123,10 +143,19 @@ spec:
                     secretKeyRef:
                       name: restic-credentials
                       key: bucket
+                # The root file system is read-only: restic's cache and HOME go on an emptyDir.
+                - name: RESTIC_CACHE_DIR
+                  value: /cache
+                - name: HOME
+                  value: /tmp
               volumeMounts:
                 - name: backup-staging
                   mountPath: /backup
                   readOnly: true
+                - name: cache
+                  mountPath: /cache
+                - name: tmp
+                  mountPath: /tmp
               resources:
                 requests:
                   cpu: 50m
@@ -138,3 +167,8 @@ spec:
             - name: backup-staging
               emptyDir:
                 sizeLimit: 4Gi
+            - name: cache
+              emptyDir:
+                sizeLimit: 1Gi
+            - name: tmp
+              emptyDir: {}

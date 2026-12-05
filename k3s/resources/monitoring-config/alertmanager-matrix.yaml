@@ -31,10 +31,22 @@ spec:
       labels:
         app: alertmanager-matrix
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
       initContainers:
         - name: config-generator
           image: python:3.11-slim
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
           env:
             - name: MATRIX_USERNAME
               valueFrom:
@@ -155,12 +167,19 @@ spec:
           volumeMounts:
             - name: config
               mountPath: /config
+            - name: tmp
+              mountPath: /tmp
       containers:
         - name: alertmanager-matrix
           image: metio/matrix-alertmanager-receiver:2026.9.9
           imagePullPolicy: IfNotPresent
           args:
             - --config-path=/config/config.yaml
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
           ports:
             - name: http
               containerPort: 3000
@@ -176,4 +195,6 @@ spec:
               mountPath: /config
       volumes:
         - name: config
+          emptyDir: {}
+        - name: tmp
           emptyDir: {}

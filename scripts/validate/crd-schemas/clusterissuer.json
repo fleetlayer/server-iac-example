@@ -1,7 +1,9 @@
 {
   "description": "A ClusterIssuer represents a certificate issuing authority which can be\nreferenced as part of `issuerRef` fields.\nIt is similar to an Issuer, however it is cluster-scoped and therefore can\nbe referenced by resources that exist in *any* namespace, not just the same\nnamespace as the referent.",
   "type": "object",
-  "required": ["spec"],
+  "required": [
+    "spec"
+  ],
   "properties": {
     "apiVersion": {
       "description": "APIVersion defines the versioned schema of this representation of an object.\nServers should convert recognized schemas to the latest internal value, and\nmay reject unrecognized values.\nMore info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
@@ -21,7 +23,10 @@
         "acme": {
           "description": "ACME configures this issuer to communicate with a RFC8555 (ACME) server\nto obtain signed x509 certificates.",
           "type": "object",
-          "required": ["privateKeySecretRef", "server"],
+          "required": [
+            "privateKeySecretRef",
+            "server"
+          ],
           "properties": {
             "caBundle": {
               "description": "Base64-encoded bundle of PEM CAs which can be used to validate the certificate\nchain presented by the ACME server.\nMutually exclusive with SkipTLSVerify; prefer using CABundle to prevent various\nkinds of security vulnerabilities.\nIf CABundle and SkipTLSVerify are unset, the system certificate bundle inside\nthe container is used to validate the TLS connection.",
@@ -43,12 +48,19 @@
             "externalAccountBinding": {
               "description": "ExternalAccountBinding is a reference to a CA external account of the ACME\nserver.\nIf set, upon registration cert-manager will attempt to associate the given\nexternal account credentials with the registered ACME account.",
               "type": "object",
-              "required": ["keyID", "keySecretRef"],
+              "required": [
+                "keyID",
+                "keySecretRef"
+              ],
               "properties": {
                 "keyAlgorithm": {
                   "description": "Deprecated: keyAlgorithm field exists for historical compatibility\nreasons and should not be used. The algorithm is now hardcoded to HS256\nin golang/x/crypto/acme.",
                   "type": "string",
-                  "enum": ["HS256", "HS384", "HS512"]
+                  "enum": [
+                    "HS256",
+                    "HS384",
+                    "HS512"
+                  ]
                 },
                 "keyID": {
                   "description": "keyID is the ID of the CA key that the External Account is bound to.",
@@ -57,7 +69,9 @@
                 "keySecretRef": {
                   "description": "keySecretRef is a Secret Key Selector referencing a data item in a Kubernetes\nSecret which holds the symmetric MAC key of the External Account Binding.\nThe `key` is the index string that is paired with the key data in the\nSecret and should not be confused with the key data itself, or indeed with\nthe External Account Binding keyID above.\nThe secret key stored in the Secret **must** be un-padded, base64 URL\nencoded data.",
                   "type": "object",
-                  "required": ["name"],
+                  "required": [
+                    "name"
+                  ],
                   "properties": {
                     "key": {
                       "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -79,7 +93,9 @@
             "privateKeySecretRef": {
               "description": "PrivateKey is the name of a Kubernetes Secret resource that will be used to\nstore the automatically generated ACME account private key.\nOptionally, a `key` may be specified to select a specific entry within\nthe named Secret resource.\nIf `key` is not specified, a default of `tls.key` will be used.",
               "type": "object",
-              "required": ["name"],
+              "required": [
+                "name"
+              ],
               "properties": {
                 "key": {
                   "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -113,12 +129,17 @@
                       "acmeDNS": {
                         "description": "Use the 'ACME DNS' (https://github.com/joohoi/acme-dns) API to manage\nDNS01 challenge records.",
                         "type": "object",
-                        "required": ["accountSecretRef", "host"],
+                        "required": [
+                          "accountSecretRef",
+                          "host"
+                        ],
                         "properties": {
                           "accountSecretRef": {
                             "description": "A reference to a specific 'key' within a Secret resource.\nIn some instances, `key` is a required field.",
                             "type": "object",
-                            "required": ["name"],
+                            "required": [
+                              "name"
+                            ],
                             "properties": {
                               "key": {
                                 "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -148,7 +169,9 @@
                           "accessTokenSecretRef": {
                             "description": "A reference to a specific 'key' within a Secret resource.\nIn some instances, `key` is a required field.",
                             "type": "object",
-                            "required": ["name"],
+                            "required": [
+                              "name"
+                            ],
                             "properties": {
                               "key": {
                                 "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -163,7 +186,9 @@
                           "clientSecretSecretRef": {
                             "description": "A reference to a specific 'key' within a Secret resource.\nIn some instances, `key` is a required field.",
                             "type": "object",
-                            "required": ["name"],
+                            "required": [
+                              "name"
+                            ],
                             "properties": {
                               "key": {
                                 "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -178,7 +203,9 @@
                           "clientTokenSecretRef": {
                             "description": "A reference to a specific 'key' within a Secret resource.\nIn some instances, `key` is a required field.",
                             "type": "object",
-                            "required": ["name"],
+                            "required": [
+                              "name"
+                            ],
                             "properties": {
                               "key": {
                                 "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -198,7 +225,10 @@
                       "azureDNS": {
                         "description": "Use the Microsoft Azure DNS API to manage DNS01 challenge records.",
                         "type": "object",
-                        "required": ["resourceGroupName", "subscriptionID"],
+                        "required": [
+                          "resourceGroupName",
+                          "subscriptionID"
+                        ],
                         "properties": {
                           "clientID": {
                             "description": "Auth: Azure Service Principal:\nThe ClientID of the Azure Service Principal used to authenticate with Azure DNS.\nIf set, ClientSecret and TenantID must also be set.",
@@ -207,7 +237,9 @@
                           "clientSecretSecretRef": {
                             "description": "Auth: Azure Service Principal:\nA reference to a Secret containing the password associated with the Service Principal.\nIf set, ClientID and TenantID must also be set.",
                             "type": "object",
-                            "required": ["name"],
+                            "required": [
+                              "name"
+                            ],
                             "properties": {
                               "key": {
                                 "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -264,7 +296,9 @@
                       "cloudDNS": {
                         "description": "Use the Google Cloud DNS API to manage DNS01 challenge records.",
                         "type": "object",
-                        "required": ["project"],
+                        "required": [
+                          "project"
+                        ],
                         "properties": {
                           "hostedZoneName": {
                             "description": "HostedZoneName is an optional field that tells cert-manager in which\nCloud DNS zone the challenge record has to be created.\nIf left empty cert-manager will automatically choose a zone.",
@@ -276,7 +310,9 @@
                           "serviceAccountSecretRef": {
                             "description": "A reference to a specific 'key' within a Secret resource.\nIn some instances, `key` is a required field.",
                             "type": "object",
-                            "required": ["name"],
+                            "required": [
+                              "name"
+                            ],
                             "properties": {
                               "key": {
                                 "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -297,7 +333,9 @@
                           "apiKeySecretRef": {
                             "description": "API key to use to authenticate with Cloudflare.\nNote: using an API token to authenticate is now the recommended method\nas it allows greater control of permissions.",
                             "type": "object",
-                            "required": ["name"],
+                            "required": [
+                              "name"
+                            ],
                             "properties": {
                               "key": {
                                 "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -312,7 +350,9 @@
                           "apiTokenSecretRef": {
                             "description": "API token used to authenticate with Cloudflare.",
                             "type": "object",
-                            "required": ["name"],
+                            "required": [
+                              "name"
+                            ],
                             "properties": {
                               "key": {
                                 "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -333,17 +373,24 @@
                       "cnameStrategy": {
                         "description": "CNAMEStrategy configures how the DNS01 provider should handle CNAME\nrecords when found in DNS zones.",
                         "type": "string",
-                        "enum": ["None", "Follow"]
+                        "enum": [
+                          "None",
+                          "Follow"
+                        ]
                       },
                       "digitalocean": {
                         "description": "Use the DigitalOcean DNS API to manage DNS01 challenge records.",
                         "type": "object",
-                        "required": ["tokenSecretRef"],
+                        "required": [
+                          "tokenSecretRef"
+                        ],
                         "properties": {
                           "tokenSecretRef": {
                             "description": "A reference to a specific 'key' within a Secret resource.\nIn some instances, `key` is a required field.",
                             "type": "object",
-                            "required": ["name"],
+                            "required": [
+                              "name"
+                            ],
                             "properties": {
                               "key": {
                                 "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -360,7 +407,9 @@
                       "rfc2136": {
                         "description": "Use RFC2136 (\"Dynamic Updates in the Domain Name System\") (https://datatracker.ietf.org/doc/rfc2136/)\nto manage DNS01 challenge records.",
                         "type": "object",
-                        "required": ["nameserver"],
+                        "required": [
+                          "nameserver"
+                        ],
                         "properties": {
                           "nameserver": {
                             "description": "The IP address or hostname of an authoritative DNS server supporting\nRFC2136 in the form host:port. If the host is an IPv6 address it must be\nenclosed in square brackets (e.g [2001:db8::1]) ; port is optional.\nThis field is required.",
@@ -377,7 +426,9 @@
                           "tsigSecretSecretRef": {
                             "description": "The name of the secret containing the TSIG value.\nIf ``tsigKeyName`` is defined, this field is required.",
                             "type": "object",
-                            "required": ["name"],
+                            "required": [
+                              "name"
+                            ],
                             "properties": {
                               "key": {
                                 "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -402,7 +453,9 @@
                           "accessKeyIDSecretRef": {
                             "description": "The SecretAccessKey is used for authentication. If set, pull the AWS\naccess key ID from a key within a Kubernetes Secret.\nCannot be set when AccessKeyID is set.\nIf neither the Access Key nor Key ID are set, we fall-back to using env\nvars, shared credentials file or AWS Instance metadata,\nsee: https://docs.aws.amazon.com/sdk-for-go/v1/developer-guide/configuring-sdk.html#specifying-credentials",
                             "type": "object",
-                            "required": ["name"],
+                            "required": [
+                              "name"
+                            ],
                             "properties": {
                               "key": {
                                 "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -417,17 +470,23 @@
                           "auth": {
                             "description": "Auth configures how cert-manager authenticates.",
                             "type": "object",
-                            "required": ["kubernetes"],
+                            "required": [
+                              "kubernetes"
+                            ],
                             "properties": {
                               "kubernetes": {
                                 "description": "Kubernetes authenticates with Route53 using AssumeRoleWithWebIdentity\nby passing a bound ServiceAccount token.",
                                 "type": "object",
-                                "required": ["serviceAccountRef"],
+                                "required": [
+                                  "serviceAccountRef"
+                                ],
                                 "properties": {
                                   "serviceAccountRef": {
                                     "description": "A reference to a service account that will be used to request a bound\ntoken (also known as \"projected token\"). To use this field, you must\nconfigure an RBAC rule to let cert-manager request a token.",
                                     "type": "object",
-                                    "required": ["name"],
+                                    "required": [
+                                      "name"
+                                    ],
                                     "properties": {
                                       "audiences": {
                                         "description": "TokenAudiences is an optional list of audiences to include in the\ntoken passed to AWS. The default token consisting of the issuer's namespace\nand name is always included.\nIf unset the audience defaults to `sts.amazonaws.com`.",
@@ -461,7 +520,9 @@
                           "secretAccessKeySecretRef": {
                             "description": "The SecretAccessKey is used for authentication.\nIf neither the Access Key nor Key ID are set, we fall-back to using env\nvars, shared credentials file or AWS Instance metadata,\nsee: https://docs.aws.amazon.com/sdk-for-go/v1/developer-guide/configuring-sdk.html#specifying-credentials",
                             "type": "object",
-                            "required": ["name"],
+                            "required": [
+                              "name"
+                            ],
                             "properties": {
                               "key": {
                                 "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -478,7 +539,10 @@
                       "webhook": {
                         "description": "Configure an external webhook based DNS01 challenge solver to manage\nDNS01 challenge records.",
                         "type": "object",
-                        "required": ["groupName", "solverName"],
+                        "required": [
+                          "groupName",
+                          "solverName"
+                        ],
                         "properties": {
                           "config": {
                             "description": "Additional configuration that should be passed to the webhook apiserver\nwhen challenges are processed.\nThis can contain arbitrary JSON data.\nSecret values should not be specified in this stanza.\nIf secret values are needed (e.g. credentials for a DNS service), you\nshould use a SecretKeySelector to reference a Secret resource.\nFor details on the schema of this field, consult the webhook provider\nimplementation's documentation.",
@@ -517,7 +581,9 @@
                             "items": {
                               "description": "ParentReference identifies an API object (usually a Gateway) that can be considered\na parent of this resource (usually a route). There are two kinds of parent resources\nwith \"Core\" support:\n\n* Gateway (Gateway conformance profile)\n* Service (Mesh conformance profile, ClusterIP Services only)\n\nThis API may be extended in the future to support additional kinds of parent\nresources.\n\nThe API object must be valid in the cluster; the Group and Kind must\nbe registered in the cluster for this reference to be valid.",
                               "type": "object",
-                              "required": ["name"],
+                              "required": [
+                                "name"
+                              ],
                               "properties": {
                                 "group": {
                                   "description": "Group is the group of the referent.\nWhen unspecified, \"gateway.networking.k8s.io\" is inferred.\nTo set the core API group (such as for a \"Service\" kind referent),\nGroup must be explicitly set to \"\" (empty string).\n\nSupport: Core",
@@ -692,7 +758,9 @@
                                           "requiredDuringSchedulingIgnoredDuringExecution": {
                                             "description": "If the affinity requirements specified by this field are not met at\nscheduling time, the pod will not be scheduled onto the node.\nIf the affinity requirements specified by this field cease to be met\nat some point during pod execution (e.g. due to an update), the system\nmay or may not try to eventually evict the pod from its node.",
                                             "type": "object",
-                                            "required": ["nodeSelectorTerms"],
+                                            "required": [
+                                              "nodeSelectorTerms"
+                                            ],
                                             "properties": {
                                               "nodeSelectorTerms": {
                                                 "description": "Required. A list of node selector terms. The terms are ORed.",
@@ -791,7 +859,9 @@
                                                 "podAffinityTerm": {
                                                   "description": "Required. A pod affinity term, associated with the corresponding weight.",
                                                   "type": "object",
-                                                  "required": ["topologyKey"],
+                                                  "required": [
+                                                    "topologyKey"
+                                                  ],
                                                   "properties": {
                                                     "labelSelector": {
                                                       "description": "A label query over a set of resources, in this case pods.\nIf it's null, this PodAffinityTerm matches with no Pods.",
@@ -928,7 +998,9 @@
                                             "items": {
                                               "description": "Defines a set of pods (namely those matching the labelSelector\nrelative to the given namespace(s)) that this pod should be\nco-located (affinity) or not co-located (anti-affinity) with,\nwhere co-located is defined as running on a node whose value of\nthe label with key <topologyKey> matches that of any node on which\na pod of the set of pods is running",
                                               "type": "object",
-                                              "required": ["topologyKey"],
+                                              "required": [
+                                                "topologyKey"
+                                              ],
                                               "properties": {
                                                 "labelSelector": {
                                                   "description": "A label query over a set of resources, in this case pods.\nIf it's null, this PodAffinityTerm matches with no Pods.",
@@ -1072,7 +1144,9 @@
                                                 "podAffinityTerm": {
                                                   "description": "Required. A pod affinity term, associated with the corresponding weight.",
                                                   "type": "object",
-                                                  "required": ["topologyKey"],
+                                                  "required": [
+                                                    "topologyKey"
+                                                  ],
                                                   "properties": {
                                                     "labelSelector": {
                                                       "description": "A label query over a set of resources, in this case pods.\nIf it's null, this PodAffinityTerm matches with no Pods.",
@@ -1209,7 +1283,9 @@
                                             "items": {
                                               "description": "Defines a set of pods (namely those matching the labelSelector\nrelative to the given namespace(s)) that this pod should be\nco-located (affinity) or not co-located (anti-affinity) with,\nwhere co-located is defined as running on a node whose value of\nthe label with key <topologyKey> matches that of any node on which\na pod of the set of pods is running",
                                               "type": "object",
-                                              "required": ["topologyKey"],
+                                              "required": [
+                                                "topologyKey"
+                                              ],
                                               "properties": {
                                                 "labelSelector": {
                                                   "description": "A label query over a set of resources, in this case pods.\nIf it's null, this PodAffinityTerm matches with no Pods.",
@@ -1416,7 +1492,9 @@
                                       "seccompProfile": {
                                         "description": "The seccomp options to use by the containers in this pod.\nNote that this field cannot be set when spec.os.name is windows.",
                                         "type": "object",
-                                        "required": ["type"],
+                                        "required": [
+                                          "type"
+                                        ],
                                         "properties": {
                                           "localhostProfile": {
                                             "description": "localhostProfile indicates a profile defined in a file on the node should be used.\nThe profile must be preconfigured on the node to work.\nMust be a descending path, relative to the kubelet's configured seccomp profile location.\nMust be set if type is \"Localhost\". Must NOT be set for any other type.",
@@ -1442,7 +1520,10 @@
                                         "items": {
                                           "description": "Sysctl defines a kernel parameter to be set",
                                           "type": "object",
-                                          "required": ["name", "value"],
+                                          "required": [
+                                            "name",
+                                            "value"
+                                          ],
                                           "properties": {
                                             "name": {
                                               "description": "Name of a property to set",
@@ -1672,7 +1753,9 @@
                                           "requiredDuringSchedulingIgnoredDuringExecution": {
                                             "description": "If the affinity requirements specified by this field are not met at\nscheduling time, the pod will not be scheduled onto the node.\nIf the affinity requirements specified by this field cease to be met\nat some point during pod execution (e.g. due to an update), the system\nmay or may not try to eventually evict the pod from its node.",
                                             "type": "object",
-                                            "required": ["nodeSelectorTerms"],
+                                            "required": [
+                                              "nodeSelectorTerms"
+                                            ],
                                             "properties": {
                                               "nodeSelectorTerms": {
                                                 "description": "Required. A list of node selector terms. The terms are ORed.",
@@ -1771,7 +1854,9 @@
                                                 "podAffinityTerm": {
                                                   "description": "Required. A pod affinity term, associated with the corresponding weight.",
                                                   "type": "object",
-                                                  "required": ["topologyKey"],
+                                                  "required": [
+                                                    "topologyKey"
+                                                  ],
                                                   "properties": {
                                                     "labelSelector": {
                                                       "description": "A label query over a set of resources, in this case pods.\nIf it's null, this PodAffinityTerm matches with no Pods.",
@@ -1908,7 +1993,9 @@
                                             "items": {
                                               "description": "Defines a set of pods (namely those matching the labelSelector\nrelative to the given namespace(s)) that this pod should be\nco-located (affinity) or not co-located (anti-affinity) with,\nwhere co-located is defined as running on a node whose value of\nthe label with key <topologyKey> matches that of any node on which\na pod of the set of pods is running",
                                               "type": "object",
-                                              "required": ["topologyKey"],
+                                              "required": [
+                                                "topologyKey"
+                                              ],
                                               "properties": {
                                                 "labelSelector": {
                                                   "description": "A label query over a set of resources, in this case pods.\nIf it's null, this PodAffinityTerm matches with no Pods.",
@@ -2052,7 +2139,9 @@
                                                 "podAffinityTerm": {
                                                   "description": "Required. A pod affinity term, associated with the corresponding weight.",
                                                   "type": "object",
-                                                  "required": ["topologyKey"],
+                                                  "required": [
+                                                    "topologyKey"
+                                                  ],
                                                   "properties": {
                                                     "labelSelector": {
                                                       "description": "A label query over a set of resources, in this case pods.\nIf it's null, this PodAffinityTerm matches with no Pods.",
@@ -2189,7 +2278,9 @@
                                             "items": {
                                               "description": "Defines a set of pods (namely those matching the labelSelector\nrelative to the given namespace(s)) that this pod should be\nco-located (affinity) or not co-located (anti-affinity) with,\nwhere co-located is defined as running on a node whose value of\nthe label with key <topologyKey> matches that of any node on which\na pod of the set of pods is running",
                                               "type": "object",
-                                              "required": ["topologyKey"],
+                                              "required": [
+                                                "topologyKey"
+                                              ],
                                               "properties": {
                                                 "labelSelector": {
                                                   "description": "A label query over a set of resources, in this case pods.\nIf it's null, this PodAffinityTerm matches with no Pods.",
@@ -2396,7 +2487,9 @@
                                       "seccompProfile": {
                                         "description": "The seccomp options to use by the containers in this pod.\nNote that this field cannot be set when spec.os.name is windows.",
                                         "type": "object",
-                                        "required": ["type"],
+                                        "required": [
+                                          "type"
+                                        ],
                                         "properties": {
                                           "localhostProfile": {
                                             "description": "localhostProfile indicates a profile defined in a file on the node should be used.\nThe profile must be preconfigured on the node to work.\nMust be a descending path, relative to the kubelet's configured seccomp profile location.\nMust be set if type is \"Localhost\". Must NOT be set for any other type.",
@@ -2422,7 +2515,10 @@
                                         "items": {
                                           "description": "Sysctl defines a kernel parameter to be set",
                                           "type": "object",
-                                          "required": ["name", "value"],
+                                          "required": [
+                                            "name",
+                                            "value"
+                                          ],
                                           "properties": {
                                             "name": {
                                               "description": "Name of a property to set",
@@ -2519,7 +2615,9 @@
         "ca": {
           "description": "CA configures this issuer to sign certificates using a signing CA keypair\nstored in a Secret resource.\nThis is used to build internal PKIs that are managed by cert-manager.",
           "type": "object",
-          "required": ["secretName"],
+          "required": [
+            "secretName"
+          ],
           "properties": {
             "crlDistributionPoints": {
               "description": "The CRL distribution points is an X.509 v3 certificate extension which identifies\nthe location of the CRL from which the revocation of this certificate can be checked.\nIf not set, certificates will be issued without distribution points set.",
@@ -2564,7 +2662,11 @@
         "vault": {
           "description": "Vault configures this issuer to sign certificates using a HashiCorp Vault\nPKI backend.",
           "type": "object",
-          "required": ["auth", "path", "server"],
+          "required": [
+            "auth",
+            "path",
+            "server"
+          ],
           "properties": {
             "auth": {
               "description": "Auth configures how cert-manager authenticates with the Vault server.",
@@ -2573,7 +2675,11 @@
                 "appRole": {
                   "description": "AppRole authenticates with Vault using the App Role auth mechanism,\nwith the role and secret stored in a Kubernetes Secret resource.",
                   "type": "object",
-                  "required": ["path", "roleId", "secretRef"],
+                  "required": [
+                    "path",
+                    "roleId",
+                    "secretRef"
+                  ],
                   "properties": {
                     "path": {
                       "description": "Path where the App Role authentication backend is mounted in Vault, e.g:\n\"approle\"",
@@ -2586,7 +2692,9 @@
                     "secretRef": {
                       "description": "Reference to a key in a Secret that contains the App Role secret used\nto authenticate with Vault.\nThe `key` field must be specified and denotes which entry within the Secret\nresource is used as the app role secret.",
                       "type": "object",
-                      "required": ["name"],
+                      "required": [
+                        "name"
+                      ],
                       "properties": {
                         "key": {
                           "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -2621,7 +2729,9 @@
                 "kubernetes": {
                   "description": "Kubernetes authenticates with Vault by passing the ServiceAccount\ntoken stored in the named Secret resource to the Vault server.",
                   "type": "object",
-                  "required": ["role"],
+                  "required": [
+                    "role"
+                  ],
                   "properties": {
                     "mountPath": {
                       "description": "The Vault mountPath here is the mount path to use when authenticating with\nVault. For example, setting a value to `/v1/auth/foo`, will use the path\n`/v1/auth/foo/login` to authenticate with Vault. If unspecified, the\ndefault value \"/v1/auth/kubernetes\" will be used.",
@@ -2634,7 +2744,9 @@
                     "secretRef": {
                       "description": "The required Secret field containing a Kubernetes ServiceAccount JWT used\nfor authenticating with Vault. Use of 'ambient credentials' is not\nsupported.",
                       "type": "object",
-                      "required": ["name"],
+                      "required": [
+                        "name"
+                      ],
                       "properties": {
                         "key": {
                           "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -2649,7 +2761,9 @@
                     "serviceAccountRef": {
                       "description": "A reference to a service account that will be used to request a bound\ntoken (also known as \"projected token\"). Compared to using \"secretRef\",\nusing this field means that you don't rely on statically bound tokens. To\nuse this field, you must configure an RBAC rule to let cert-manager\nrequest a token.",
                       "type": "object",
-                      "required": ["name"],
+                      "required": [
+                        "name"
+                      ],
                       "properties": {
                         "audiences": {
                           "description": "TokenAudiences is an optional list of extra audiences to include in the token passed to Vault. The default token\nconsisting of the issuer's namespace and name is always included.",
@@ -2669,7 +2783,9 @@
                 "tokenSecretRef": {
                   "description": "TokenSecretRef authenticates with Vault by presenting a token.",
                   "type": "object",
-                  "required": ["name"],
+                  "required": [
+                    "name"
+                  ],
                   "properties": {
                     "key": {
                       "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -2691,7 +2807,9 @@
             "caBundleSecretRef": {
               "description": "Reference to a Secret containing a bundle of PEM-encoded CAs to use when\nverifying the certificate chain presented by Vault when using HTTPS.\nMutually exclusive with CABundle.\nIf neither CABundle nor CABundleSecretRef are defined, the certificate bundle in\nthe cert-manager controller container is used to validate the TLS connection.\nIf no key for the Secret is specified, cert-manager will default to 'ca.crt'.",
               "type": "object",
-              "required": ["name"],
+              "required": [
+                "name"
+              ],
               "properties": {
                 "key": {
                   "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -2706,7 +2824,9 @@
             "clientCertSecretRef": {
               "description": "Reference to a Secret containing a PEM-encoded Client Certificate to use when the\nVault server requires mTLS.",
               "type": "object",
-              "required": ["name"],
+              "required": [
+                "name"
+              ],
               "properties": {
                 "key": {
                   "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -2721,7 +2841,9 @@
             "clientKeySecretRef": {
               "description": "Reference to a Secret containing a PEM-encoded Client Private Key to use when the\nVault server requires mTLS.",
               "type": "object",
-              "required": ["name"],
+              "required": [
+                "name"
+              ],
               "properties": {
                 "key": {
                   "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -2750,17 +2872,23 @@
         "venafi": {
           "description": "Venafi configures this issuer to sign certificates using a Venafi TPP\nor Venafi Cloud policy zone.",
           "type": "object",
-          "required": ["zone"],
+          "required": [
+            "zone"
+          ],
           "properties": {
             "cloud": {
               "description": "Cloud specifies the Venafi cloud configuration settings.\nOnly one of TPP or Cloud may be specified.",
               "type": "object",
-              "required": ["apiTokenSecretRef"],
+              "required": [
+                "apiTokenSecretRef"
+              ],
               "properties": {
                 "apiTokenSecretRef": {
                   "description": "APITokenSecretRef is a secret key selector for the Venafi Cloud API token.",
                   "type": "object",
-                  "required": ["name"],
+                  "required": [
+                    "name"
+                  ],
                   "properties": {
                     "key": {
                       "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -2781,7 +2909,10 @@
             "tpp": {
               "description": "TPP specifies Trust Protection Platform configuration settings.\nOnly one of TPP or Cloud may be specified.",
               "type": "object",
-              "required": ["credentialsRef", "url"],
+              "required": [
+                "credentialsRef",
+                "url"
+              ],
               "properties": {
                 "caBundle": {
                   "description": "Base64-encoded bundle of PEM CAs which will be used to validate the certificate\nchain presented by the TPP server. Only used if using HTTPS; ignored for HTTP.\nIf undefined, the certificate bundle in the cert-manager controller container\nis used to validate the chain.",
@@ -2791,7 +2922,9 @@
                 "caBundleSecretRef": {
                   "description": "Reference to a Secret containing a base64-encoded bundle of PEM CAs\nwhich will be used to validate the certificate chain presented by the TPP server.\nOnly used if using HTTPS; ignored for HTTP. Mutually exclusive with CABundle.\nIf neither CABundle nor CABundleSecretRef is defined, the certificate bundle in\nthe cert-manager controller container is used to validate the TLS connection.",
                   "type": "object",
-                  "required": ["name"],
+                  "required": [
+                    "name"
+                  ],
                   "properties": {
                     "key": {
                       "description": "The key of the entry in the Secret resource's `data` field to be used.\nSome instances of this field may be defaulted, in others it may be\nrequired.",
@@ -2806,7 +2939,9 @@
                 "credentialsRef": {
                   "description": "CredentialsRef is a reference to a Secret containing the Venafi TPP API credentials.\nThe secret must contain the key 'access-token' for the Access Token Authentication,\nor two keys, 'username' and 'password' for the API Keys Authentication.",
                   "type": "object",
-                  "required": ["name"],
+                  "required": [
+                    "name"
+                  ],
                   "properties": {
                     "name": {
                       "description": "Name of the resource being referred to.\nMore info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names",
@@ -2856,7 +2991,10 @@
           "items": {
             "description": "IssuerCondition contains condition information for an Issuer.",
             "type": "object",
-            "required": ["status", "type"],
+            "required": [
+              "status",
+              "type"
+            ],
             "properties": {
               "lastTransitionTime": {
                 "description": "LastTransitionTime is the timestamp corresponding to the last status\nchange of this condition.",
@@ -2879,7 +3017,11 @@
               "status": {
                 "description": "Status of the condition, one of (`True`, `False`, `Unknown`).",
                 "type": "string",
-                "enum": ["True", "False", "Unknown"]
+                "enum": [
+                  "True",
+                  "False",
+                  "Unknown"
+                ]
               },
               "type": {
                 "description": "Type of the condition, known values are (`Ready`).",
@@ -2887,7 +3029,9 @@
               }
             }
           },
-          "x-kubernetes-list-map-keys": ["type"],
+          "x-kubernetes-list-map-keys": [
+            "type"
+          ],
           "x-kubernetes-list-type": "map"
         }
       }

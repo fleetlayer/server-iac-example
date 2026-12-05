@@ -16,21 +16,50 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: provision-users
           image: python:3.11-slim
           command: ['/bin/bash', '-c']
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           args:
             - |
               set -e
-              pip install requests > /dev/null 2>&1
               python3 << 'EOF'
               import json
               import hashlib
               import hmac
               import os
+              from urllib import error, request
 
-              import requests
+              def call(method, url, body=None, token=None):
+                  """The status and JSON answer of one request (the standard library only: nothing to install)."""
+                  headers = {"Content-Type": "application/json"}
+                  if token:
+                      headers["Authorization"] = f"Bearer {token}"
+                  data = json.dumps(body).encode() if body is not None else None
+                  req = request.Request(url, data=data, headers=headers, method=method)
+                  try:
+                      with request.urlopen(req, timeout=20) as response:
+                          return response.status, json.load(response)
+                  except error.HTTPError as exc:
+                      text = exc.read().decode()
+                      try:
+                          return exc.code, json.loads(text)
+                      except ValueError:
+                          return exc.code, {"error": text}
 
               SYNAPSE_URL = "http://matrix-synapse.matrix.svc.cluster.local:8008"
               MATRIX_SERVER_NAME = os.environ["MATRIX_SERVER_NAME"]
@@ -41,9 +70,10 @@ spec:
                   return f"@{username}:{MATRIX_SERVER_NAME}"
 
               def get_nonce():
-                  response = requests.get(f"{SYNAPSE_URL}/_synapse/admin/v1/register")
-                  response.raise_for_status()
-                  return response.json()["nonce"]
+                  status, answer = call("GET", f"{SYNAPSE_URL}/_synapse/admin/v1/register")
+                  if status != 200:
+                      raise SystemExit(f"Getting a registration nonce failed with HTTP {status}: {answer}")
+                  return answer["nonce"]
 
               def calculate_mac(nonce, username, password, admin, secret):
                   mac = hmac.new(key=secret.encode("utf-8"), digestmod=hashlib.sha1)
@@ -68,27 +98,23 @@ spec:
                       "mac": mac,
                   }
 
-                  response = requests.post(
-                      f"{SYNAPSE_URL}/_synapse/admin/v1/register",
-                      json=data,
-                      headers={"Content-Type": "application/json"},
-                  )
-                  result = response.json()
+                  status, result = call("POST", f"{SYNAPSE_URL}/_synapse/admin/v1/register", data)
 
-                  if response.status_code == 400 and (
+                  if status == 400 and (
                       "already" in result.get("error", "").lower()
                       or result.get("errcode") == "M_USER_IN_USE"
                   ):
-                      login_check = requests.post(
+                      login_status, _ = call(
+                          "POST",
                           f"{SYNAPSE_URL}/_matrix/client/v3/login",
-                          json={
+                          {
                               "type": "m.login.password",
                               "identifier": {"type": "m.id.user", "user": username},
                               "password": password,
                           },
                       )
 
-                      if login_check.status_code == 200:
+                      if login_status == 200:
                           return {"user_id": user_id_for(username), "errcode": "M_USER_IN_USE"}
 
                       admin_nonce = get_nonce()
@@ -104,26 +130,28 @@ spec:
                           "mac": admin_mac,
                       }
 
-                      requests.post(f"{SYNAPSE_URL}/_synapse/admin/v1/register", json=admin_data)
+                      call("POST", f"{SYNAPSE_URL}/_synapse/admin/v1/register", admin_data)
 
-                      login_resp = requests.post(
+                      admin_status, admin_login = call(
+                          "POST",
                           f"{SYNAPSE_URL}/_matrix/client/v3/login",
-                          json={
+                          {
                               "type": "m.login.password",
                               "identifier": {"type": "m.id.user", "user": admin_user},
                               "password": admin_pass,
                           },
                       )
 
-                      if login_resp.status_code == 200:
-                          access_token = login_resp.json()["access_token"]
-                          reset_resp = requests.put(
+                      if admin_status == 200:
+                          access_token = admin_login["access_token"]
+                          reset_status, _ = call(
+                              "PUT",
                               f"{SYNAPSE_URL}/_synapse/admin/v2/users/{user_id_for(username)}",
-                              json={"password": password, "logout_devices": False},
-                              headers={"Authorization": f"Bearer {access_token}"},
+                              {"password": password, "logout_devices": False},
+                              token=access_token,
                           )
 
-                          if reset_resp.status_code in [200, 201]:
+                          if reset_status in [200, 201]:
                               return {"user_id": user_id_for(username), "password_reset": True}
 
                   return result
@@ -145,12 +173,13 @@ spec:
                       result = register_user(username, password, admin=is_admin)
                       role = "admin" if is_admin else "user"
 
+                      # A user that already exists answers with its user_id too: check that before "Created".
                       if "user_id" in result and result.get("password_reset"):
                           print(f"✓ Reset password for {role}: {result['user_id']}")
-                      elif "user_id" in result:
-                          print(f"✓ Created {role}: {result['user_id']}")
                       elif result.get("errcode") == "M_USER_IN_USE":
                           print(f"✓ {role.capitalize()} {user_id_for(username)} already exists")
+                      elif "user_id" in result:
+                          print(f"✓ Created {role}: {result['user_id']}")
                       else:
                           print(f"✗ Failed to create {username}: {result}")
 
@@ -175,3 +204,6 @@ spec:
               value: 'matrix.home.example.com'
             - name: MANAGED_USERS_JSON
               value: '[{"username":"you","admin":true},{"username":"alerts-bot","admin":false}]'
+      volumes:
+        - name: tmp
+          emptyDir: {}
