@@ -1,0 +1,26 @@
+# Trivy config findings we accept for now, each with its reason and a date to look again (scripts/lint runs
+# `trivy config`). An entry that expires fails the scan until someone decides again.
+misconfigurations:
+  # These Jobs and CronJobs run the upstream images' defaults (python:3.11-slim installs a package at start; restic
+  # writes its cache). Hardening them (non-root, read-only root file system, a writable emptyDir for what they
+  # write) needs a run on a real cluster first; tracked in the follow-up story on sc-9623.
+  - id: KSV-0014
+    paths:
+      - k3s/resources/matrix-config/user-provisioning-job.yaml
+      - k3s/resources/monitoring-config/alertmanager-matrix.yaml
+      - k3s/resources/postgresql-config/backup-cronjob.yaml
+    statement: Hardening needs a run on a real cluster; follow-up story
+    expired_at: 2027-03-01
+  - id: KSV-0118
+    paths:
+      - k3s/resources/matrix-config/user-provisioning-job.yaml
+      - k3s/resources/monitoring-config/alertmanager-matrix.yaml
+      - k3s/resources/postgresql-config/backup-cronjob.yaml
+    statement: Hardening needs a run on a real cluster; follow-up story
+    expired_at: 2027-03-01
+  # The Proxmox web UI runs on the host, outside the cluster: Traefik reaches it through an ExternalName Service
+  # that names the host's address. That is the point of the Service.
+  - id: KSV-0108
+    paths:
+      - k3s/resources/traefik-config/proxmox.yaml
+    statement: Routes Traefik to the Proxmox host, which is outside the cluster by design

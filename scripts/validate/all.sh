@@ -10,11 +10,12 @@ log "$BLUE" "🚀 Starting all validation checks..."
 # Get the directory where this script is located
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Collect all executable shell scripts in the validate directory, excluding run_ci_locally.sh and all.sh itself
+# Collect all executable shell scripts in the validate directory, excluding run_ci_locally.sh, all.sh itself and
+# format.sh: formatting is the git hook's job (lefthook.yml), and no check fails on it.
 validation_scripts=()
 for script in "$SCRIPT_DIR"/*.sh; do
   case "$(basename "$script")" in
-    run_ci_locally.sh|all.sh) continue ;;
+    run_ci_locally.sh|all.sh|format.sh) continue ;;
   esac
   [ -x "$script" ] && validation_scripts+=("$script")
 done

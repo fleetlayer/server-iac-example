@@ -1,0 +1,38 @@
+# Dependency updates, each at least 7 days after its release (a compromised release is usually caught within days),
+# grouped so one pull request carries one ecosystem's updates. Helm charts have their own check
+# (scripts/check-chart-versions.sh); container images in the manifests are pinned by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      npm:
+        patterns: ['*']
+
+  - package-ecosystem: terraform
+    directories:
+      - /terraform/backblaze
+      - /terraform/cloudflare
+      - /terraform/proxmox
+      - /terraform/tailscale
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      terraform:
+        patterns: ['*']

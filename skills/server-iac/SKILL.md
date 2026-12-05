@@ -35,8 +35,9 @@ Read the repository's `AGENTS.md` first. To build a new server, follow
   item and field to fill in. Never print a value, never ask for one in chat.
   `scripts/setup/onepassword-items.sh check` lists what's missing.
 - **Validate before committing:** `./scripts/validate/all.sh`, and fix every
-  problem it shows. **Plan before apply,** and read the plan: a replaced guest
-  loses its disk.
+  problem it shows. The git hooks (`mise install && lefthook install`) format
+  what you commit; nothing fails on formatting. **Plan before apply,** and read
+  the plan: a replaced guest loses its disk.
 - **Everything in the background gets a check in the same change:** a Gatus
   health check for a service, a heartbeat for a CronJob or timer (pushed only
   after the job's work succeeded), in `k3s/apps/gatus/values.yaml`.

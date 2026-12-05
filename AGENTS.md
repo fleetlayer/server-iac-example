@@ -36,6 +36,15 @@ You're probably here for one of two reasons:
   missing setting.
 - **Validate everything before committing.** Run `./scripts/validate/all.sh` and
   gate on its exit code. If it shows problems anywhere, they're yours to fix.
+- **Install the git hooks once:** `mise install && lefthook install`. The
+  pre-commit hook formats staged files (terraform fmt, Prettier), fixes typos
+  and scans for secrets; the pre-push hook runs the quick checks. Formatting
+  never fails CI, so never add a format check: the hook fixes it.
+- **Every exception has a reason.** Accepted findings live in one file per tool,
+  each entry with why: `.betterleaks.toml` and `.betterleaksignore` (secrets),
+  `_typos.toml` (spelling), `.trivyignore.yaml` (Trivy, with a date to look
+  again), `.github/zizmor.yml` if it exists (workflows). Fix a finding before
+  you allow-list it.
 - **Plan before apply.** Always `terraform plan` before `terraform apply`, and
   read it: a guest marked for replacement loses its disk.
 - **Site values live in `config/`.** Addresses in `config/network.yaml`, the

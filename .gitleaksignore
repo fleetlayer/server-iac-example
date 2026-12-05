@@ -1,6 +1,0 @@
-# Known false positives (gitleaks fingerprints). Gatus heartbeat tokens here are endpoint names, not secrets;
-# Terraform variables named like keys hold no value.
-docs/guides/07-monitoring.md:curl-auth-header:68
-k3s/resources/fleetlayer-config/audit-verify-cronjob.yaml:curl-auth-header:48
-terraform/backblaze/main.tf:generic-api-key:12
-terraform/backblaze/main.tf:generic-api-key:13

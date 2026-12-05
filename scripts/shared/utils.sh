@@ -140,3 +140,19 @@ get_kubernetes_version() {
     fi
     echo "$version"
 }
+
+# Put mise.toml's tools (actionlint, zizmor, typos, betterleaks, trivy) on PATH at their pinned versions, installing
+# any that are missing. Without mise, the tools must already be on PATH; require_tool says which one isn't.
+use_mise_tools() {
+    if command_exists mise; then
+        eval "$(mise env -s bash)"
+        mise install --quiet
+    fi
+}
+
+require_tool() {
+    if ! command_exists "$1"; then
+        log "$RED" "❌ $1 is not installed: install mise (https://mise.jdx.dev) and run 'mise install'"
+        exit 1
+    fi
+}

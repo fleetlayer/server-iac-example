@@ -16,45 +16,13 @@ if ! node_exec prettier --version >/dev/null 2>&1; then
     node_install_dependencies
 fi
 
-# Parse arguments
-CHECK_ONLY=false
-if [[ "$*" == *"--check"* ]]; then
-    CHECK_ONLY=true
-fi
+# Formats every file: Terraform with terraform fmt, the rest with Prettier. The git hook (lefthook.yml) already
+# formats what you commit; run this after a bulk change. No check fails on formatting, so there's no --check mode.
 
-# Format Terraform files
-log "$BLUE" "🏗️  Terraform formatting..."
-if [[ "$CHECK_ONLY" == "true" ]]; then
-    log "$BLUE" "📋 Checking Terraform formatting (dry-run)..."
-    if terraform fmt -check -recursive terraform/; then
-        log "$GREEN" "✅ Terraform files are properly formatted"
-    else
-        log "$RED" "❌ Some Terraform files need formatting"
-        TERRAFORM_FORMAT_FAILED=true
-    fi
-else
-    log "$BLUE" "✨ Formatting Terraform files..."
-    terraform fmt -recursive terraform/
-    log "$GREEN" "✅ Terraform files have been formatted"
-fi
+log "$BLUE" "✨ Formatting Terraform files..."
+terraform fmt -recursive terraform/
+log "$GREEN" "✅ Terraform files have been formatted"
 
-# Format other files with Prettier
-log "$BLUE" "🎨 Prettier formatting..."
-if [[ "$CHECK_ONLY" == "true" ]]; then
-    log "$BLUE" "📋 Checking formatting (dry-run)..."
-    if node_exec prettier --check "**/*.{md,yml,yaml,json,js,ts,html,css,scss}" --ignore-unknown; then
-        log "$GREEN" "✅ All files are properly formatted"
-    else
-        log "$RED" "❌ Some files need formatting. Run './scripts/validate/format.sh' to fix them."
-        PRETTIER_FORMAT_FAILED=true
-    fi
-    
-    # Exit with error if any formatting checks failed
-    if [[ "${TERRAFORM_FORMAT_FAILED:-false}" == "true" ]] || [[ "${PRETTIER_FORMAT_FAILED:-false}" == "true" ]]; then
-        exit 1
-    fi
-else
-    log "$BLUE" "✨ Formatting files..."
-    node_exec prettier --write "**/*.{md,yml,yaml,json,js,ts,html,css,scss}" --ignore-unknown
-    log "$GREEN" "✅ All files have been formatted"
-fi
+log "$BLUE" "✨ Formatting files with Prettier..."
+node_exec prettier --write "**/*.{md,yml,yaml,json,js,ts,html,css,scss}" --ignore-unknown
+log "$GREEN" "✅ All files have been formatted"

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Run a tool for the git hook (lefthook.yml): through mise when it's installed (which also installs mise.toml's tools
+# at their pinned versions the first time), else from PATH. Without the tool the step is skipped with a note, since a
+# hook must never stop a commit over a missing tool: CI runs every check anyway.
+tool=$1
+# shellcheck disable=SC2016 # $1 expands in the inner sh, as intended
+if command -v mise > /dev/null 2>&1 && mise exec -- sh -c 'command -v "$1"' _ "$tool" > /dev/null 2>&1; then
+  exec mise exec -- "$@"
+elif command -v "$tool" > /dev/null 2>&1; then
+  exec "$@"
+fi
+echo "hook: $tool isn't installed (\`mise install\`, or scripts/setup/dev.sh for terraform); skipped" >&2
+exit 0

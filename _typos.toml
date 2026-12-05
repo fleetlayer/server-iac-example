@@ -1,0 +1,4 @@
+# typos: spelling in code, docs and config. The hook fixes what it can; scripts/lint fails on the rest.
+[files]
+# Vendored CRD schemas, copied from upstream as they are.
+extend-exclude = ["scripts/validate/crd-schemas/", "pnpm-lock.yaml"]

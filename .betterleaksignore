@@ -1,0 +1,13 @@
+# Known false positives (Betterleaks fingerprints: commit:file:rule:line), each with its reason. Patterns that recur
+# (1Password references, placeholders) are allow-listed in .betterleaks.toml instead.
+
+# A Secret built at run time from an Ansible variable (bcrypt of the 1Password value); no value is in the file.
+3d619ea8767c64340546cb41b917ff65a1d67ee4:ansible/playbooks/k3s_lxc.yml:kubernetes-secret-yaml:207
+# The "onepassword" Helm repository's URL, matched by the key name.
+3d619ea8767c64340546cb41b917ff65a1d67ee4:helm-repos.yaml:generic-password:6
+# The matrix-synapse chart's own default password for its in-cluster Redis, which only Synapse's pods reach.
+3d619ea8767c64340546cb41b917ff65a1d67ee4:k3s/resources/matrix-config/external-secret.yaml:generic-password:53
+# A Gatus heartbeat bearer token here is the endpoint's name, not a secret.
+3d619ea8767c64340546cb41b917ff65a1d67ee4:docs/guides/07-monitoring.md:curl-auth-header:68
+# The bearer token is read at run time from a mounted Secret file.
+3d619ea8767c64340546cb41b917ff65a1d67ee4:k3s/resources/fleetlayer-config/audit-verify-cronjob.yaml:curl-auth-header:48

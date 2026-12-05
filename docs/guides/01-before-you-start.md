@@ -22,7 +22,12 @@ your own).
 
 ```bash
 ./scripts/setup/dev.sh        # terraform, ansible, helm, yq, kubeconform, linters...
+mise install && lefthook install   # the lint tools at pinned versions, and the git hooks
 ```
+
+The hooks format what you commit and scan it for secrets;
+[mise](https://mise.jdx.dev) installs the tools they and
+`./scripts/validate/all.sh` use.
 
 Also needed: the 1Password CLI (`op`), signed in (`op whoami`), and `direnv`.
 

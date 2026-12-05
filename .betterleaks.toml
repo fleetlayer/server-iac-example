@@ -1,0 +1,21 @@
+# Betterleaks: the default rules, plus the values in this repository that look like secrets but are not. Every
+# secret lives in 1Password (AGENTS.md), so the repository holds references to it, never the value. Pass this file
+# with --config (scripts/lint does); single false positives go in .betterleaksignore instead.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "1Password references (op://vault/item/field) name a secret; they are not one"
+regexTarget = "line"
+regexes = ['''op://[A-Za-z0-9_.-]+/''']
+
+[[allowlists]]
+description = "config/onepassword-items.yaml describes each item: 'generate' or what a person must paste ('person: ...')"
+paths = ['''^config/onepassword-items\.yaml$''']
+regexTarget = "line"
+regexes = ['''password:\s*'?(generate|person:)''']
+
+[[allowlists]]
+description = "Code that builds a request body from a variable: the value is read at run time"
+regexTarget = "line"
+regexes = ['''"password":\s*[a-z_]+\s*[,}]''']

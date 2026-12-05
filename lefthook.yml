@@ -1,7 +1,30 @@
+# Git hooks, installed by `lefthook install` (lefthook comes from mise.toml: `mise install && lefthook install`).
+# pre-commit fixes the staged files and stages the fixes: formatting is never a CI failure here, the hook does it.
+# pre-push runs the quick checks CI's validate workflow runs, so a push rarely fails there.
+# A missing tool skips its step with a note (scripts/hook-tool); CI runs every check anyway.
 pre-commit:
   parallel: false
   commands:
-    format:
-      glob: '*.{js,jsx,ts,tsx,json,yml,yaml,md}'
-      run: npx prettier --write --ignore-unknown {staged_files} && git add {staged_files}
+    terraform:
+      glob: '*.{tf,tfvars}'
+      run: scripts/hook-tool terraform fmt {staged_files}
       stage_fixed: true
+    prettier:
+      glob: '*.{js,jsx,ts,tsx,json,yml,yaml,md}'
+      run: >-
+        if [ -x node_modules/.bin/prettier ]; then node_modules/.bin/prettier --write --ignore-unknown {staged_files};
+        else echo "hook: Prettier isn't installed (pnpm install); skipped" >&2; fi
+      stage_fixed: true
+    typos:
+      run: scripts/hook-tool typos --write-changes --force-exclude {staged_files}
+      stage_fixed: true
+    secrets:
+      run: scripts/hook-tool betterleaks git --pre-commit --staged --no-banner --redact --config .betterleaks.toml .
+    actionlint:
+      glob: '.github/workflows/*.{yml,yaml}'
+      run: scripts/hook-tool actionlint {staged_files}
+
+pre-push:
+  commands:
+    checks:
+      run: ./scripts/validate/secrets.sh && ./scripts/validate/spelling.sh && ./scripts/validate/github_actions.sh && ./scripts/validate/shellcheck.sh

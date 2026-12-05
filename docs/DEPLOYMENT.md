@@ -33,4 +33,5 @@ repeat.
   (formats, validates, commits, pushes, asks Argo CD to refresh).
 - Host changes: edit the playbook, run its script under `scripts/ansible/`.
 - New guest: follow [CONTAINER_SETUP_POLICY.md](CONTAINER_SETUP_POLICY.md).
-- Before every commit: `./scripts/validate/all.sh`.
+- Before every commit: `./scripts/validate/all.sh`. The git hooks
+  (`mise install && lefthook install`) format staged files for you.
