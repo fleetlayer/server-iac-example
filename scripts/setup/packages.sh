@@ -117,12 +117,18 @@ elif command -v apt-get >/dev/null 2>&1; then
         echo "terraform already installed."
     fi
 
-    # Install helm
-    if ! command -v helm >/dev/null 2>&1; then
-        echo "Installing helm..."
-        curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+    # Install helm at the pinned release (HELM_VERSION in scripts/shared/common.sh), replacing any other version:
+    # GitHub's runner image ships its own
+    if ! helm version --short 2>/dev/null | grep -q "^v${HELM_VERSION}+"; then
+        echo "Installing helm ${HELM_VERSION}..."
+        tmp=$(mktemp -d)
+        curl -fsSL -o "$tmp/helm.tar.gz" "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+        echo "$HELM_SHA256  $tmp/helm.tar.gz" | sha256sum -c -
+        tar -xzf "$tmp/helm.tar.gz" -C "$tmp" linux-amd64/helm
+        sudo install -m 0755 "$tmp/linux-amd64/helm" /usr/local/bin/helm
+        rm -rf "$tmp"
     else
-        echo "helm already installed."
+        echo "helm ${HELM_VERSION} already installed."
     fi
 
     # Install kubeconform

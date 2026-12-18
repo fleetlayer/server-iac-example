@@ -32,7 +32,12 @@ fi
 for tool in $tools_to_check; do
     case $tool in
         helm)
-            version_output=$(helm version 2>&1) || { echo "❌ $tool: command failed"; exit 1; }
+            version_output=$(helm version --short 2>&1) || { echo "❌ $tool: command failed"; exit 1; }
+            # Linux installs the pinned release (packages.sh); any other version fails here so packages.sh replaces it
+            if [[ "$OS" != "darwin" && "$version_output" != "v${HELM_VERSION}+"* ]]; then
+                echo "❌ helm: $version_output, not the pinned v${HELM_VERSION}"
+                exit 1
+            fi
             ;;
         yq)
             version_output=$(yq --version 2>&1) || { echo "❌ $tool: command failed"; exit 1; }
